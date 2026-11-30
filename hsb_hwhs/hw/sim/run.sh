@@ -5,7 +5,7 @@
 # hw/sim/run.sh [lint|sim|all]   (default: all)
 #
 #   lint  Verilator lint of backline_hsb_top
-#   sim   tb_hwhs_engine and tb_hwhs_hsb
+#   sim   tb_hwhs_engine, tb_hwhs_hsb and tb_mrmac_tx_fifo
 #
 # Needs Verilator >= 5.048.
 set -euo pipefail
@@ -32,7 +32,9 @@ if [ "$what" = lint ] || [ "$what" = all ]; then
     verilator --lint-only -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
         -Wno-UNDRIVEN -Wno-PINCONNECTEMPTY -Wno-TIMESCALEMOD -Wno-PROCASSINIT \
         --top-module backline_hsb_top +incdir+"$REPO/hw/rtl/hsb_cfg" -f "$OUT/hsb.f" \
-        "$HERE/xpm_models.sv" "$HERE/lint_stubs.sv" "${RTL[@]}" "$REPO/hw/rtl/top/backline_hsb_top.sv" \
+        "$HERE/xpm_models.sv" "$HERE/lint_stubs.sv" "${RTL[@]}" "$REPO/hw/rtl/top/mrmac_100g.sv" \
+        "$REPO/hw/rtl/top/mrmac_tx_fifo.sv" \
+        "$REPO/hw/rtl/top/backline_hsb_top.sv" \
         2>&1 | grep -E '^%(Error|Warning)' | grep -v '/third_party/' || true
 fi
 
@@ -53,4 +55,11 @@ if [ "$what" = sim ] || [ "$what" = all ]; then
     "$OUT/obj_tb/tb_hwhs_hsb"
     echo "== run tb_hwhs_hsb +plain_write"
     "$OUT/obj_tb/tb_hwhs_hsb" +plain_write
+
+    echo "== build tb_mrmac_tx_fifo"
+    verilator --binary --timing --assert -j 0 "${WARN[@]}" --top-module tb_mrmac_tx_fifo -Mdir "$OUT/obj_txfifo" \
+        "$REPO/hw/rtl/top/mrmac_tx_fifo.sv" "$HERE/tb_mrmac_tx_fifo.sv" -o tb_mrmac_tx_fifo \
+        > "$OUT/build_txfifo.log" 2>&1 || { tail -40 "$OUT/build_txfifo.log"; exit 1; }
+    echo "== run tb_mrmac_tx_fifo"
+    "$OUT/obj_txfifo/tb_mrmac_tx_fifo"
 fi

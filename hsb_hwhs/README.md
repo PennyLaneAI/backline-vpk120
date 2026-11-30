@@ -33,7 +33,7 @@ Individual subsystems within this folder are licensed under their respective dir
 - **AMD Vivado License:** Must include support for Versal Premium devices (VPK120).
 - **Reference Design Sources:** The AMD ERNIC MRMAC reference design remains the
   intellectual property of Advanced Micro Devices, Inc. Users must download it directly from AMD. `make amd` unpacks the parts the build reads into `build/amd`:
-  - for Vivado: the CIPS, NoC and MRMAC Tcl, the MRMAC example design RTL, the clock wizard and the XDCs;
+  - for Vivado: the CIPS, NoC and MRMAC Tcl, the clock wizard and the XDCs;
   - for PetaLinux: the BSP.
 - **AMD Versal 100G Multirate Ethernet MAC IP License:** Rebuilding the design requires an active AMD [100G Multirate Ethernet MAC IP license](https://www.amd.com/en/products/adaptive-socs-and-fpgas/intellectual-property/mrmac.html).
 - **NVIDIA HSB IP:** Apache License, Version 2.0, © NVIDIA (`third_party/hsb/LICENSE`).
@@ -102,7 +102,7 @@ Everything VPK120-specific lives outside that directory:
 | /hw/rtl/hsb_cfg | `HOLOLINK_def.svh`: HSB build configuration for the VPK120 |
 | /hw/rtl/hwhs | hwhs-hsb: registers, round engine, slot/reply/trace RAMs, ECB mailbox |
 | /hw/rtl/demo | `transport_demo.v`, the hw-loop syndrome pacer (unchanged from the ERNIC build) |
-| /hw/rtl/top | `backline_hsb_top.sv`: AMD's MRMAC example design + platform BD + HSB + hwhs |
+| /hw/rtl/top | `backline_hsb_top.sv`: MRMAC (`mrmac_100g.sv`, `mrmac_tx_fifo.sv`) + platform BD + HSB + hwhs |
 | /hw/bd | `platform.tcl` (block design). `amd_procs.tcl` takes the CIPS, NoC and MRMAC procs from AMD's Tcl at build time |
 | /hw/constraints | Clock groups; HSB's RAM style |
 | /hw/scripts | `create_project.tcl`, `build.tcl` (Vivado 2024.2, batch) |
@@ -136,8 +136,8 @@ The address map is in the header of `hw/bd/platform.tcl`. The hwhs register map 
 - AMD **ERNIC VPK120 MRMAC reference design**, v1.3
   (release `ERNIC-2024_2_VPK120_RC6`), downloaded as
   `reference design VPK120_mrmac_rev_1.3.zip`.
-  - The build takes CIPS, the NoC/LPDDR4, the MRMAC core-support BD, the MRMAC example design
-    RTL, the clock wizard and the XDCs from it.
+  - The build takes CIPS, the NoC/LPDDR4, the MRMAC core-support BD, the clock wizard and the
+    XDCs from it.
   - The VPK120 XSCT 2024.2 BSP ships in the same zip.
 
 ### Checks without Vivado (optional)

@@ -424,6 +424,7 @@ module tb_hwhs_hsb;
   int          drop_next   = 0;     // requests to drop
   int          late_next   = 0;     // requests to answer after the timeout
   int          bad_csum_next = 0;   // replies to send with a wrong IPv4 header checksum
+  int          gap_next    = 0;     // replies to send with idle cycles between their beats
   int          n_writes = 0, n_other = 0;
   int unsigned t_tx_first, t_tx_last, t_rx_first;
   logic [7:0]  txf [2048];
@@ -518,6 +519,8 @@ module tb_hwhs_hsb;
   endtask
 
   initial begin
+    automatic bit gapped = 0;
+    automatic int idle = 0;
     hif_rx_tvalid[0] = 1'b0; hif_rx_tlast[0] = 1'b0; hif_rx_tdata[0] = '0; hif_rx_tkeep[0] = '0;
     forever begin
       @(negedge hif_clk);
@@ -529,10 +532,15 @@ module tb_hwhs_hsb;
             rq_at.delete(q);
             t_rx_first = cyc;
             rxpos = 1;
+            gapped = (gap_next > 0);
+            if (gap_next > 0) gap_next--;
             break;
           end
       end
-      if (rxpos > 0) begin
+      if (idle > 0) begin                   // gap inside the frame
+        hif_rx_tvalid[0] = 1'b0;
+        idle--;
+      end else if (rxpos > 0) begin
         automatic int           b = rxpos - 1;
         automatic logic [511:0] d = '0;
         automatic logic [63:0]  k = '0;
@@ -543,6 +551,7 @@ module tb_hwhs_hsb;
         hif_rx_tkeep[0]  = k;
         hif_rx_tlast[0]  = ((b + 1) * 64 >= rxn);
         rxpos = ((b + 1) * 64 >= rxn) ? 0 : rxpos + 1;
+        if (gapped && rxpos > 0) idle = 3;
       end else begin
         hif_rx_tvalid[0] = 1'b0;
         hif_rx_tlast[0]  = 1'b0;
@@ -674,6 +683,10 @@ module tb_hwhs_hsb;
     bad_csum_next = 1;
     sw_round(10, 1);
     sw_round(11, 0);
+
+    $display("-- reply with idle cycles between its beats, as the board's RX clock crossing delivers it");
+    gap_next = 1;
+    sw_round(12, 0);
 
     $display("-- hw-loop (driven as transport_demo drives it), RTT trace on");
     wr(16'h0CC, 32'h0);             // TRACE_CTRL: record

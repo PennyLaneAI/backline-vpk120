@@ -33,8 +33,7 @@ set part      xcvp1202-vsva2785-2MP-e-S
 set hif_hz    [expr {round($hif_mhz * 1000000.0)}]
 set build_id  [scan [clock format [clock seconds] -format %y%m%d%H] %x]
 
-foreach f [list vpk120m_ernic_ref_design.tcl hdl/mrmac_0_exdes_ernic.sv hdl/mrmac_0_axis_stream_mux.sv \
-               clk_wizard_0.xci default.xdc v350_ddr4_single_lp0.xdc] {
+foreach f [list vpk120m_ernic_ref_design.tcl clk_wizard_0.xci default.xdc] {
     if {![file exists [file join $amd_hw $f]]} {
         error "missing AMD reference design file $amd_hw/$f (run scripts/unpack-amd.sh)"
     }
@@ -62,11 +61,7 @@ set src [get_filesets sources_1]
 #################################################
 # Sources
 #################################################
-# AMD MRMAC example design
-add_files -norecurse -fileset $src [list \
-    [file join $amd_hw hdl mrmac_0_exdes_ernic.sv] \
-    [file join $amd_hw hdl mrmac_0_axis_stream_mux.sv] ]
-set_property file_type SystemVerilog [get_files {mrmac_0_exdes_ernic.sv mrmac_0_axis_stream_mux.sv}]
+# Clock wizard for MRMAC's AXI clock
 import_files -fileset $src [list [file join $amd_hw clk_wizard_0.xci]]
 set_property generate_files_for_reference 0 [get_files clk_wizard_0.xci]
 set_property registered_with_manager 1 [get_files clk_wizard_0.xci]
@@ -84,6 +79,8 @@ set_property file_type {Verilog Header} [get_files HOLOLINK_def.svh]
 add_files -norecurse -fileset $src [concat \
     [lsort [glob [file join $repo hw rtl hwhs *.v]]] \
     [list [file join $repo hw rtl demo transport_demo.v] \
+          [file join $repo hw rtl top mrmac_100g.sv] \
+          [file join $repo hw rtl top mrmac_tx_fifo.sv] \
           [file join $repo hw rtl top backline_hsb_top.sv]] ]
 
 set_property verilog_define [list HIF_CLK_FREQ=$hif_hz BACKLINE_BUILD_ID=$build_id] $src
@@ -98,9 +95,11 @@ amd_load_proc cr_bd_mrmac_0_core_support
 amd_load_proc create_hier_cell_cips_block [list \
     "      PS_USE_M_AXI_FPD {1} \\\n" \
     "      PS_USE_M_AXI_FPD {1} \\\n      PS_USE_M_AXI_LPD {1} \\\n" ]
+source [file join $repo hw bd mrmac_low_latency.tcl]
 source [file join $repo hw bd platform.tcl]
 
 cr_bd_mrmac_0_core_support ""
+mrmac_low_latency_bd
 cr_bd_platform $hif_mhz $build_id
 
 foreach bd {mrmac_0_core_support platform} {
@@ -118,12 +117,13 @@ update_compile_order -fileset $src
 # Constraints
 #################################################
 set con [get_filesets constrs_1]
-import_files -fileset $con [list [file join $amd_hw default.xdc] [file join $amd_hw v350_ddr4_single_lp0.xdc]]
-set_property used_in_synthesis 0 [get_files v350_ddr4_single_lp0.xdc]
+import_files -fileset $con [list [file join $amd_hw default.xdc]]
 
 add_files -fileset $con [list \
+    [file join $repo hw constraints mrmac_100g.xdc] \
     [file join $repo hw constraints backline_hsb.xdc] \
     [file join $repo hw constraints hsb_ram_style.xdc] ]
+set_property used_in_synthesis 0      [get_files mrmac_100g.xdc]
 set_property used_in_synthesis 0      [get_files backline_hsb.xdc]
 set_property used_in_implementation 0 [get_files hsb_ram_style.xdc]
 set_property target_constrs_file [get_files backline_hsb.xdc] $con

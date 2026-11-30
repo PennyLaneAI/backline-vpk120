@@ -45,7 +45,7 @@
 #define MRMAC_CTL_AXIS_CFG_MASK 0x00000E00u  /* GENMASK(11,9) */
 #define MRMAC_CTL_SERDES_W_MASK 0x00000070u  /* GENMASK(6,4) */
 #define MRMAC_CTL_DATA_RATE_100G 4u
-#define MRMAC_CTL_AXIS_CFG_100G (5u << 9) /* 100G, independent 384-bit */
+#define MRMAC_CTL_AXIS_CFG_100G (0u << 9) /* 100G, Low Latency 256-bit */
 #define MRMAC_CTL_SERDES_W_100G (6u << 4)
 #define MRMAC_CTL_PM_TICK (1u << 30)
 #define MRMAC_FEC_RS ((1u << 12) | 0x8u)          /* TX four-lane PMD | RS-FEC op mode */

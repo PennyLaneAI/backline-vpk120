@@ -6,7 +6,7 @@
 //
 //   QSFP-DD 100G, to the coprocessor
 //      |
-//   i_mrmac_0_exdes   AMD's MRMAC example design: the 100G MAC
+//   u_mrmac           mrmac_100g: the 100G MAC (MRMAC in Low Latency mode)
 //      |
 //   i_platform        block design: CIPS (A72), LPDDR4, clocks, BRAM controllers,
 //      |              transport_demo, and the MAC <-> HSB width and clock converters
@@ -16,7 +16,8 @@
 //      |                - sensor-RX/TX 0 go to hwhs (sif_*[0] <-> hwhs sif_*)
 //   u_hwhs            hwhs-hsb: registers, round engine, RAMs, ECB mailbox
 //
-// The MAC side is 384 bit @ 390.625 MHz, everything from HSB down is 64 B @ hif.
+// The MAC side is 256 bit @ 644.53 MHz (MRMAC Low Latency mode, on the transceiver clocks),
+// everything from HSB down is 64 B @ hif.
 //
 //===----------------------------------------------------------------------===//
 
@@ -185,7 +186,7 @@ module backline_hsb_top
   wire clk_locked;
 
   //------------------------------------------------------------------------------------------//
-  // MRMAC example design
+  // MRMAC
   //------------------------------------------------------------------------------------------//
   wire [7:0]   gt_line_rate;
   wire [2:0]   gt_loopback;
@@ -204,17 +205,19 @@ module backline_hsb_top
   wire         mrmac_axi_bvalid, mrmac_axi_bready, mrmac_axi_arvalid, mrmac_axi_arready;
   wire         mrmac_axi_rvalid, mrmac_axi_rready;
 
-  wire [383:0] rx_axis_tdata;
-  wire [47:0]  rx_axis_tkeep;
+  wire [255:0] rx_axis_tdata;
+  wire [31:0]  rx_axis_tkeep;
   wire         rx_axis_tuser, rx_axis_tlast, rx_axis_tvalid;
   wire         rx_axis_clk, rx_axis_rst, rx_axis_rstn;
-  wire [383:0] tx_axis_tdata;
-  wire [47:0]  tx_axis_tkeep;
+  wire [255:0] tx_axis_tdata;
+  wire [31:0]  tx_axis_tkeep;
   wire         tx_axis_tlast, tx_axis_tvalid, tx_axis_tready;
+  wire [255:0] mac_tx_tdata;     // platform -> mrmac_tx_fifo
+  wire [31:0]  mac_tx_tkeep;
+  wire         mac_tx_tlast, mac_tx_tvalid, mac_tx_tready;
   wire         tx_axis_clk, tx_axis_rst, tx_axis_rstn;
-  wire [8:0]   stat_rx_pause_req;
 
-  mrmac_0_exdes i_mrmac_0_exdes (
+  mrmac_100g u_mrmac (
     .rx_axis_tdata                    ( rx_axis_tdata           ),
     .rx_axis_tkeep                    ( rx_axis_tkeep           ),
     .rx_axis_tuser                    ( rx_axis_tuser           ),
@@ -231,10 +234,6 @@ module backline_hsb_top
     .tx_axis_clk                      ( tx_axis_clk             ),
     .tx_axis_rst                      ( tx_axis_rst             ),
     .tx_axis_rstn                     ( tx_axis_rstn            ),
-    // no flow control
-    .ctl_tx_port0_ctl_tx_pause_req    ( 9'd0                    ),
-    .ctl_tx_port0_ctl_tx_resend_pause ( 1'b0                    ),
-    .stat_rx_port0_stat_rx_pause_req  ( stat_rx_pause_req       ),
     .gt_line_rate                     ( gt_line_rate            ),
     .gt_loopback                      ( gt_loopback             ),
     .gt_txprecursor                   ( gt_txprecursor          ),
@@ -267,7 +266,6 @@ module backline_hsb_top
     .gt_txn_out                       ( gt_txn_out              ),
     .gt_txp_out                       ( gt_txp_out              ),
     .gt_reset_all_in                  ( gt_reset_all_in         ),
-    .gpo_0                            (                         ),
     .gt_ref_clk_p                     ( gt_ref_clk_p            ),
     .gt_ref_clk_n                     ( gt_ref_clk_n            ),
     .pl_clk                           ( pl_clk                  ),
@@ -325,6 +323,24 @@ module backline_hsb_top
     end
   end
   wire rx_gate_tvalid = rx_axis_tvalid && (rx_in_pkt ? rx_pass : hsb_up_rx);
+
+  //------------------------------------------------------------------------------------------//
+  // MRMAC TX: MRMAC cannot take a gap inside a frame, so each frame is stored whole first.
+  //------------------------------------------------------------------------------------------//
+  mrmac_tx_fifo #(.DW(256), .DEPTH(256)) u_mrmac_tx_fifo (
+    .clk      ( tx_axis_clk    ),
+    .rst      ( tx_axis_rst    ),
+    .s_tdata  ( mac_tx_tdata   ),
+    .s_tkeep  ( mac_tx_tkeep   ),
+    .s_tlast  ( mac_tx_tlast   ),
+    .s_tvalid ( mac_tx_tvalid  ),
+    .s_tready ( mac_tx_tready  ),
+    .m_tdata  ( tx_axis_tdata  ),
+    .m_tkeep  ( tx_axis_tkeep  ),
+    .m_tlast  ( tx_axis_tlast  ),
+    .m_tvalid ( tx_axis_tvalid ),
+    .m_tready ( tx_axis_tready )
+  );
 
   //------------------------------------------------------------------------------------------//
   // Platform BD
@@ -530,22 +546,22 @@ module backline_hsb_top
     .gt_reset_tx_datapath_in  ( gt_reset_tx_datapath_in  ),
     .stat_mst_reset_done      ( stat_mst_reset_done      ),
 
-    // MRMAC 384b <-> HSB host port 0 512b
+    // MRMAC 256b <-> HSB host port 0 512b
     .cmac_rx_clk              ( rx_axis_clk              ),
     .cmac_rx_resetn           ( rx_axis_rstn             ),
     .MRMAC_RX_AXIS_tdata      ( rx_axis_tdata            ),
     .MRMAC_RX_AXIS_tkeep      ( rx_axis_tkeep            ),
     .MRMAC_RX_AXIS_tlast      ( rx_axis_tlast            ),
-    .MRMAC_RX_AXIS_tuser      ( {48{rx_axis_tuser}}      ),   // frame error on every byte, see platform.tcl
+    .MRMAC_RX_AXIS_tuser      ( {32{rx_axis_tuser}}      ),   // frame error on every byte, see platform.tcl
     .MRMAC_RX_AXIS_tvalid     ( rx_gate_tvalid           ),
     .MRMAC_RX_AXIS_tready     (                          ),   // MRMAC RX cannot stall
     .cmac_tx_clk              ( tx_axis_clk              ),
     .cmac_tx_resetn           ( tx_axis_rstn             ),
-    .MRMAC_TX_AXIS_tdata      ( tx_axis_tdata            ),
-    .MRMAC_TX_AXIS_tkeep      ( tx_axis_tkeep            ),
-    .MRMAC_TX_AXIS_tlast      ( tx_axis_tlast            ),
-    .MRMAC_TX_AXIS_tvalid     ( tx_axis_tvalid           ),
-    .MRMAC_TX_AXIS_tready     ( tx_axis_tready           ),
+    .MRMAC_TX_AXIS_tdata      ( mac_tx_tdata             ),
+    .MRMAC_TX_AXIS_tkeep      ( mac_tx_tkeep             ),
+    .MRMAC_TX_AXIS_tlast      ( mac_tx_tlast             ),
+    .MRMAC_TX_AXIS_tvalid     ( mac_tx_tvalid            ),
+    .MRMAC_TX_AXIS_tready     ( mac_tx_tready            ),
     .HSB_RX_AXIS_tdata        ( hif0_rx_tdata            ),
     .HSB_RX_AXIS_tkeep        ( hif0_rx_tkeep            ),
     .HSB_RX_AXIS_tlast        ( hif0_rx_tlast            ),

@@ -203,3 +203,22 @@ module xpm_cdc_array_single #(
   end
   assign dest_out = sync[DEST_SYNC_FF-1];
 endmodule
+
+module xpm_cdc_async_rst #(
+  parameter integer DEST_SYNC_FF    = 4,
+  parameter integer INIT_SYNC_FF    = 0,
+  parameter integer RST_ACTIVE_HIGH = 0
+) (
+  input  wire src_arst,
+  input  wire dest_clk,
+  output wire dest_arst
+);
+  // asserts at once, releases after DEST_SYNC_FF dest_clk edges
+  localparam logic ON = (RST_ACTIVE_HIGH != 0);
+  logic [DEST_SYNC_FF-1:0] sync = {DEST_SYNC_FF{ON}};
+  always_ff @(posedge dest_clk or posedge (src_arst == ON)) begin
+    if (src_arst == ON) sync <= {DEST_SYNC_FF{ON}};
+    else sync <= {sync[DEST_SYNC_FF-2:0], ~ON};
+  end
+  assign dest_arst = sync[DEST_SYNC_FF-1];
+endmodule
