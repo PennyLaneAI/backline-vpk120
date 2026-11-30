@@ -78,8 +78,10 @@ module mrmac_100g (
     //--------------------------------------------------------------------------------------//
     // Clocks
     //--------------------------------------------------------------------------------------//
-    // Transmit: all four lanes run on lane 0's clock. Receive: each lane on its own recovered
-    // clock. Each is 644.53 MHz (Narrow interface).
+    // Transmit: all four lanes run on lane 0's clock. Receive: lanes 1-3 on their own recovered
+    // clocks. Lane 0's transceiver and MRMAC lane input run on lane 1's: lane 0's clock also drives
+    // MRMAC's core and our receive logic, and that larger clock tree misses MRMAC's lane timing.
+    // Each is 644.53 MHz (Narrow interface).
     wire tx_clk;
     wire [3:0] rx_clk;
     wire [3:0] tx_reset_done, rx_reset_done;
@@ -251,7 +253,7 @@ module mrmac_100g (
         .ch1_txusrclk        ( tx_clk      ),
         .ch2_txusrclk        ( tx_clk      ),
         .ch3_txusrclk        ( tx_clk      ),
-        .ch0_rxusrclk        ( rx_clk[0]   ),
+        .ch0_rxusrclk        ( rx_clk[1]   ),
         .ch1_rxusrclk        ( rx_clk[1]   ),
         .ch2_rxusrclk        ( rx_clk[2]   ),
         .ch3_rxusrclk        ( rx_clk[3]   ),
@@ -259,7 +261,7 @@ module mrmac_100g (
         // MRMAC clocks and resets
         .tx_core_clk         ( {4{tx_clk}}  ),
         .rx_core_clk         ( rx_clk       ),
-        .rx_serdes_clk       ( rx_clk       ),
+        .rx_serdes_clk       ( {rx_clk[3:1], rx_clk[1]} ),
         .tx_alt_serdes_clk   ( 4'd0 ),
         .rx_alt_serdes_clk   ( 4'd0 ),
         .tx_flexif_clk       ( 4'd0 ),
