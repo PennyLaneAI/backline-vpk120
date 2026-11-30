@@ -177,6 +177,7 @@ module hwhs_engine #(
     wire halt        = abort_req && !in_xfer;                          // abort takes effect
     wire go          = !halt;
     wire idle        = go && (state == S_IDLE);
+    wire waiting     = go && (state == S_WAIT);
     wire sw_begin    = idle && (start || start_pend);                 // a sw-loop round starts
     wire hw_begin    = idle && !(start || start_pend) && demo_run;    // offer s_axis one request
     wire hw_stop     = go && (state == S_DEMO_RX) && !demo_run && !s_axis_hs; // demo ended before a request came
@@ -187,9 +188,9 @@ module hwhs_engine #(
     wire [31:0] rx_seq = sif_tx_tdata[seq_dw*32+:32];
     wire        rx_sop = sif_tx_tvalid && !rx_in_pkt;                 // first beat of a sensor-TX packet
 
-    wire got_reply   = go && (state == S_WAIT) && rx_sop && (rx_seq == exp_seq);
+    wire got_reply   = waiting && rx_sop && (rx_seq == exp_seq);
     wire timed_out   = (reply_to != 32'd0) && (to_cnt >= reply_to);
-    wire got_timeout = go && (state == S_WAIT) && !got_reply && timed_out;
+    wire got_timeout = waiting && !got_reply && timed_out;
     wire round_over  = got_reply || got_timeout;                      // WAIT ends
     wire fwd_done    = go && (state == S_DEMO_FWD) && m_axis_tvalid && m_axis_tready;
     wire round_end   = go && (state == S_DONE);
@@ -272,8 +273,8 @@ module hwhs_engine #(
         end else begin
             if (sif_tx_tvalid) rx_in_pkt <= !sif_tx_tlast;
 
-            if (req_sent)                     to_cnt <= 32'd0;
-            else if (go && (state == S_WAIT)) to_cnt <= to_cnt + 32'd1;
+            if (req_sent)     to_cnt <= 32'd0;
+            else if (waiting) to_cnt <= to_cnt + 32'd1;
 
             if (got_reply)        round_ok <= 1'b1;
             else if (got_timeout) round_ok <= 1'b0;
@@ -286,7 +287,7 @@ module hwhs_engine #(
     end
 
     always @(posedge clk) begin
-        if (go && (state == S_WAIT) && rx_sop) reply_beat <= sif_tx_tdata;
+        if (waiting && rx_sop) reply_beat <= sif_tx_tdata;
     end
 
     // ------------------------------------------------------------ //
