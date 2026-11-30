@@ -1,0 +1,51 @@
+From: Hongsheng Zheng <hongsheng.zheng@xanadu.ai>
+Date: Wed, 18 Nov 2026 22:30:00 -0500
+Subject: [PATCH] eth_pkt: no second arbiter register when VLAN is disabled
+
+The transmit arbiter already registers its output, and eth_pkt then puts a
+second register after it. With VLAN_DISABLE, nothing comes after that second
+register, so it only adds a cycle to every packet sent. This patch drops it
+when VLAN is disabled.
+---
+diff --color -ruN s2/eth_pkt/eth_pkt.sv s3/eth_pkt/eth_pkt.sv
+--- s2/eth_pkt/eth_pkt.sv	2026-11-18 21:44:36
++++ s3/eth_pkt/eth_pkt.sv	2026-11-18 21:45:49
+@@ -215,18 +215,26 @@
+ logic [W_USER-1:0] reg_axis_tuser;
+ logic              reg_axis_tready;
+
+-axis_reg # (
+-  .DWIDTH              ( W_DATA + W_KEEP + 1 + W_USER + 3)
+-) u_arb_axis_reg (
+-  .clk                ( i_pclk                                                                    ),
+-  .rst                ( i_prst                                                                    ),
+-  .i_axis_rx_tvalid   ( arb_axis_tvalid                                                           ),
+-  .i_axis_rx_tdata    ( {arb_axis_tdata,arb_axis_tlast,arb_axis_tuser,arb_axis_tkeep,arb_idx}     ),
+-  .o_axis_rx_tready   ( w_arb_axis_tready                                                         ),
+-  .o_axis_tx_tvalid   ( reg_axis_tvalid                                                           ),
+-  .o_axis_tx_tdata    ( {reg_axis_tdata,reg_axis_tlast,reg_axis_tuser,reg_axis_tkeep,arb_pipe[0]} ),
+-  .i_axis_tx_tready   ( reg_axis_tready                                                           )
+-);
++if (VLAN_DISABLE) begin: gen_arb_out
++  // Without the VLAN insert, the arbiter's own output register is the last stage
++  assign reg_axis_tvalid   = arb_axis_tvalid;
++  assign {reg_axis_tdata,reg_axis_tlast,reg_axis_tuser,reg_axis_tkeep,arb_pipe[0]} =
++         {arb_axis_tdata,arb_axis_tlast,arb_axis_tuser,arb_axis_tkeep,arb_idx};
++  assign w_arb_axis_tready = reg_axis_tready;
++end else begin: gen_arb_reg
++  axis_reg # (
++    .DWIDTH              ( W_DATA + W_KEEP + 1 + W_USER + 3)
++  ) u_arb_axis_reg (
++    .clk                ( i_pclk                                                                    ),
++    .rst                ( i_prst                                                                    ),
++    .i_axis_rx_tvalid   ( arb_axis_tvalid                                                           ),
++    .i_axis_rx_tdata    ( {arb_axis_tdata,arb_axis_tlast,arb_axis_tuser,arb_axis_tkeep,arb_idx}     ),
++    .o_axis_rx_tready   ( w_arb_axis_tready                                                         ),
++    .o_axis_tx_tvalid   ( reg_axis_tvalid                                                           ),
++    .o_axis_tx_tdata    ( {reg_axis_tdata,reg_axis_tlast,reg_axis_tuser,reg_axis_tkeep,arb_pipe[0]} ),
++    .i_axis_tx_tready   ( reg_axis_tready                                                           )
++  );
++end
+
+ if (VLAN_DISABLE) begin
+   assign o_axis_tvalid   = reg_axis_tvalid;

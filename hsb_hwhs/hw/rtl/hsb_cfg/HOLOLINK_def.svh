@@ -106,6 +106,14 @@ package HOLOLINK_pkg;
   `endif
 
 //-----------------------------------------------------
+// Latency (patches/0002-0005)
+//-----------------------------------------------------
+
+  `define DISABLE_VLAN          // No VLAN tags on the link: no VLAN insert or remove stage.
+  `define SIF_ON_HIF_CLK        // Both sensor ports run on hif (backline_hsb_top): single-clock FIFOs.
+  `define SIF_TX_ALWAYS_READY   // hwhs never deasserts sif_tx_tready: the reply skips the sensor-TX FIFO.
+
+//-----------------------------------------------------
 // Host IF
 //-----------------------------------------------------
 

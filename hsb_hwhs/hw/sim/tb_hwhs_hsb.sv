@@ -423,6 +423,7 @@ module tb_hwhs_hsb;
   int          reply_delay = 100;   // hif cycles from request to reply
   int          drop_next   = 0;     // requests to drop
   int          late_next   = 0;     // requests to answer after the timeout
+  int          bad_csum_next = 0;   // replies to send with a wrong IPv4 header checksum
   int          n_writes = 0, n_other = 0;
   int unsigned t_tx_first, t_tx_last, t_rx_first;
   logic [7:0]  txf [2048];
@@ -500,6 +501,10 @@ module tb_hwhs_hsb;
       ip[16 + i] = HSB_IP0[31 - 8 * i -: 8];
     end
     {ip[10], ip[11]} = ip_csum(ip);
+    if (bad_csum_next > 0) begin
+      ip[11] = ip[11] ^ 8'h01;
+      bad_csum_next--;
+    end
     for (int i = 0; i < 20; i++) rxf[14 + i] = ip[i];
     rxf[34] = 8'hC0; rxf[35] = 8'h00; rxf[36] = 8'h12; rxf[37] = 8'hB7;
     rxf[38] = 8'(udp_len >> 8); rxf[39] = 8'(udp_len); rxf[40] = 0; rxf[41] = 0;
@@ -664,6 +669,11 @@ module tb_hwhs_hsb;
     rd(16'h044, v);
     check(v >= 1, $sformatf("STALE_CNT %0d", v));
     $display("  STALE_CNT %0d", v);
+
+    $display("-- reply with a wrong IPv4 header checksum: HSB drops it, the round times out");
+    bad_csum_next = 1;
+    sw_round(10, 1);
+    sw_round(11, 0);
 
     $display("-- hw-loop (driven as transport_demo drives it), RTT trace on");
     wr(16'h0CC, 32'h0);             // TRACE_CTRL: record
