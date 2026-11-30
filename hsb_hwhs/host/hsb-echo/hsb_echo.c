@@ -389,6 +389,7 @@ int main(int argc, char **argv)
         .ring_slots = slots,
         .ip = host_ip,
         .imm = (uint16_t)imm,
+        .frame = cuqr ? HSB_HS_FRAME_CUQR : HSB_HS_FRAME_BL16,
     };
     for (int i = 0; i < 6; i++) {
         hi.mac[i] = (uint8_t)m[i];
