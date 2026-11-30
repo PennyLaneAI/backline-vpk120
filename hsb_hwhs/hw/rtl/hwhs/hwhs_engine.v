@@ -153,7 +153,7 @@ module hwhs_engine #(
     reg                   rx_in_pkt;    // inside a multi-beat sensor-TX packet
     reg  [63:0]           t_start;      // free_cnt when the round started
     reg  [31:0]           exp_seq;      // seq the reply must carry
-    reg  [C_BEAT_DW-1:0]  reply_beat;   // the reply, or the zero beat of a timed-out demo round
+    reg  [C_BEAT_DW-1:0]  reply_beat;   // first beat of the last packet seen in WAIT
     reg                   trace_push;   // hand this round's RTT to the trace writer
     reg  [C_TRACE_DW-1:0] trace_value;
     reg  [C_TRACE_AW-1:0] trace_ptr;
@@ -166,7 +166,7 @@ module hwhs_engine #(
     assign slot_addr    = ring_idx;     // port B reads this slot all the time; RD/RD2 wait out its latency
     assign reply_addr   = ring_idx;     // the reply goes to the request's slot
     assign reply_din    = reply_beat;
-    assign m_axis_tdata = reply_beat;
+    assign m_axis_tdata = round_ok ? reply_beat : {C_BEAT_DW{1'b0}};  // 0 for timed-out
 
     // ------------------------------------------------------------ //
     // Events
@@ -177,6 +177,7 @@ module hwhs_engine #(
     wire halt        = abort_req && !in_xfer;                          // abort takes effect
     wire go          = !halt;
     wire idle        = go && (state == S_IDLE);
+    wire waiting     = go && (state == S_WAIT);
     wire sw_begin    = idle && (start || start_pend);                 // a sw-loop round starts
     wire hw_begin    = idle && !(start || start_pend) && demo_run;    // offer s_axis one request
     wire hw_stop     = go && (state == S_DEMO_RX) && !demo_run && !s_axis_hs; // demo ended before a request came
@@ -187,9 +188,9 @@ module hwhs_engine #(
     wire [31:0] rx_seq = sif_tx_tdata[seq_dw*32+:32];
     wire        rx_sop = sif_tx_tvalid && !rx_in_pkt;                 // first beat of a sensor-TX packet
 
-    wire got_reply   = go && (state == S_WAIT) && rx_sop && (rx_seq == exp_seq);
+    wire got_reply   = waiting && rx_sop && (rx_seq == exp_seq);
     wire timed_out   = (reply_to != 32'd0) && (to_cnt >= reply_to);
-    wire got_timeout = go && (state == S_WAIT) && !got_reply && timed_out;
+    wire got_timeout = waiting && !got_reply && timed_out;
     wire round_over  = got_reply || got_timeout;                      // WAIT ends
     wire fwd_done    = go && (state == S_DEMO_FWD) && m_axis_tvalid && m_axis_tready;
     wire round_end   = go && (state == S_DONE);
@@ -272,8 +273,8 @@ module hwhs_engine #(
         end else begin
             if (sif_tx_tvalid) rx_in_pkt <= !sif_tx_tlast;
 
-            if (req_sent)                     to_cnt <= 32'd0;
-            else if (go && (state == S_WAIT)) to_cnt <= to_cnt + 32'd1;
+            if (req_sent)     to_cnt <= 32'd0;
+            else if (waiting) to_cnt <= to_cnt + 32'd1;
 
             if (got_reply)        round_ok <= 1'b1;
             else if (got_timeout) round_ok <= 1'b0;
@@ -286,8 +287,7 @@ module hwhs_engine #(
     end
 
     always @(posedge clk) begin
-        if (got_reply)        reply_beat <= sif_tx_tdata;
-        else if (got_timeout) reply_beat <= {C_BEAT_DW{1'b0}};
+        if (waiting && rx_sop) reply_beat <= sif_tx_tdata;
     end
 
     // ------------------------------------------------------------ //
