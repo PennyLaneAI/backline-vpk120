@@ -327,7 +327,7 @@ module backline_hsb_top
   //------------------------------------------------------------------------------------------//
   // MRMAC TX: MRMAC cannot take a gap inside a frame, so each frame is stored whole first.
   //------------------------------------------------------------------------------------------//
-  mrmac_tx_fifo #(.DW(256), .DEPTH(256)) u_mrmac_tx_fifo (
+  mrmac_tx_fifo #(.DW(256), .DEPTH(64)) u_mrmac_tx_fifo (
     .clk      ( tx_axis_clk    ),
     .rst      ( tx_axis_rst    ),
     .s_tdata  ( mac_tx_tdata   ),

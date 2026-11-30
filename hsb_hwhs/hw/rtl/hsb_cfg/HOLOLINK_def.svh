@@ -124,7 +124,7 @@ package HOLOLINK_pkg;
   `define HOST_IF_INST    2                  // VPK120: 2 (RFSoC: 1).
                                              //         port 0 = MRMAC 100G to the coprocessor,
                                              //         port 1 = the A72's ECB mailbox (hwhs_ecb_mbox).
-  `define HOST_MTU        4096               // Maximum Transmission Unit for Ethernet packet. Valid values: 1500, 4096
+  `define HOST_MTU        1500               // Maximum Transmission Unit for Ethernet packet. Valid values: 1500, 4096
 
 //------------------------------------------------------------------------------
 // Peripheral Control

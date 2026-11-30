@@ -78,10 +78,10 @@ module mrmac_100g (
     //--------------------------------------------------------------------------------------//
     // Clocks
     //--------------------------------------------------------------------------------------//
-    // Transmit: all four lanes run on lane 0's clocks. Receive: each lane on its own recovered
-    // clocks. *_usr_clk is the 644.53 MHz core clock, *_usr_clk2 the transceivers' user clock.
-    wire tx_clk, tx_clk2;
-    wire [3:0] rx_clk, rx_clk2;
+    // Transmit: all four lanes run on lane 0's clock. Receive: each lane on its own recovered
+    // clock. Each is 644.53 MHz (Narrow interface).
+    wire tx_clk;
+    wire [3:0] rx_clk;
     wire [3:0] tx_reset_done, rx_reset_done;
 
     // MRMAC's AXI clock pins take 322-420 MHz in Low Latency mode: 390.625 MHz from pl0
@@ -243,34 +243,29 @@ module mrmac_100g (
 
         // Transceiver clocks out, and back in as each lane's user clocks
         .ch0_tx_usr_clk      ( tx_clk      ),
-        .ch0_tx_usr_clk2     ( tx_clk2     ),
         .ch0_rx_usr_clk      ( rx_clk[0]   ),
         .ch1_rx_usr_clk      ( rx_clk[1]   ),
         .ch2_rx_usr_clk      ( rx_clk[2]   ),
         .ch3_rx_usr_clk      ( rx_clk[3]   ),
-        .ch0_rx_usr_clk2     ( rx_clk2[0]  ),
-        .ch1_rx_usr_clk2     ( rx_clk2[1]  ),
-        .ch2_rx_usr_clk2     ( rx_clk2[2]  ),
-        .ch3_rx_usr_clk2     ( rx_clk2[3]  ),
-        .ch0_txusrclk        ( tx_clk2     ),
-        .ch1_txusrclk        ( tx_clk2     ),
-        .ch2_txusrclk        ( tx_clk2     ),
-        .ch3_txusrclk        ( tx_clk2     ),
-        .ch0_rxusrclk        ( rx_clk2[0]  ),
-        .ch1_rxusrclk        ( rx_clk2[1]  ),
-        .ch2_rxusrclk        ( rx_clk2[2]  ),
-        .ch3_rxusrclk        ( rx_clk2[3]  ),
+        .ch0_txusrclk        ( tx_clk      ),
+        .ch1_txusrclk        ( tx_clk      ),
+        .ch2_txusrclk        ( tx_clk      ),
+        .ch3_txusrclk        ( tx_clk      ),
+        .ch0_rxusrclk        ( rx_clk[0]   ),
+        .ch1_rxusrclk        ( rx_clk[1]   ),
+        .ch2_rxusrclk        ( rx_clk[2]   ),
+        .ch3_rxusrclk        ( rx_clk[3]   ),
 
         // MRMAC clocks and resets
         .tx_core_clk         ( {4{tx_clk}}  ),
         .rx_core_clk         ( rx_clk       ),
         .rx_serdes_clk       ( rx_clk       ),
-        .tx_alt_serdes_clk   ( {4{tx_clk2}} ),
-        .rx_alt_serdes_clk   ( rx_clk2      ),
-        .tx_flexif_clk       ( {4{tx_clk2}} ),
-        .rx_flexif_clk       ( rx_clk2      ),
-        .tx_ts_clk           ( {4{tx_clk2}} ),
-        .rx_ts_clk           ( rx_clk2      ),
+        .tx_alt_serdes_clk   ( 4'd0 ),
+        .rx_alt_serdes_clk   ( 4'd0 ),
+        .tx_flexif_clk       ( 4'd0 ),
+        .rx_flexif_clk       ( 4'd0 ),
+        .tx_ts_clk           ( 4'd0 ),
+        .rx_ts_clk           ( 4'd0 ),
         .tx_axi_clk          ( {4{axi_clk}} ),
         .rx_axi_clk          ( {4{axi_clk}} ),
         .tx_core_reset       ( ~tx_reset_done ),
