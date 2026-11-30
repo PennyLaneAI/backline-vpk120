@@ -59,7 +59,46 @@ struct frame {
     int verbose;          /* print the first request and reply */
 };
 
-static uint32_t parse_u32(const char *s) { return (uint32_t)strtoul(s, NULL, 0); }
+/* A number, decimal or 0x hex, up to `max`, into `out`. Returns 0, or -1 for anything else. */
+static int parse_num(const char *s, uint64_t max, uint64_t *out)
+{
+    char *end;
+    errno = 0;
+    const unsigned long long v = strtoull(s, &end, 0);
+    if (!isdigit((unsigned char)s[0]) || *end || errno || v > max) {
+        return -1;
+    }
+    *out = v;
+    return 0;
+}
+
+/* A 32-bit number on the command line. Anything else ends the program. */
+static uint32_t parse_u32(const char *s)
+{
+    uint64_t v = 0;
+    if (parse_num(s, UINT32_MAX, &v)) {
+        fprintf(stderr, "hsbctl: '%s' is not a 32-bit number\n", s);
+        exit(2);
+    }
+    return (uint32_t)v;
+}
+
+/* `aa:bb:cc:dd:ee:ff` into `mac`. Returns 0, or -1 if `s` is not exactly that. */
+static int parse_mac(const char *s, uint8_t mac[6])
+{
+    unsigned m[6];
+    char extra;
+    if (sscanf(s, "%x:%x:%x:%x:%x:%x%c", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &extra) != 6) {
+        return -1;
+    }
+    for (int k = 0; k < 6; k++) {
+        if (m[k] > 0xff) {
+            return -1;
+        }
+        mac[k] = (uint8_t)m[k];
+    }
+    return 0;
+}
 
 static int cmd_status(struct hwhs *h)
 {
@@ -370,30 +409,35 @@ static int parse_endpoint(const char *text, struct hwhs_dp *dp, char *peer_ip, s
 {
     char *copy = strdup(text), *save = NULL;
     unsigned seen = 0;
-    for (char *t = strtok_r(copy, " \t\n", &save); t; t = strtok_r(NULL, " \t\n", &save)) {
+    if (!copy) {
+        perror("run: strdup");
+        return -1;
+    }
+    for (char *t = strtok_r(copy, " \t\r\n", &save); t; t = strtok_r(NULL, " \t\r\n", &save)) {
         char *v = strchr(t, '=');
         if (!v) {
             continue;
         }
         *v++ = 0;
-        if (!strcmp(t, "qp")) {
-            dp->qpn = parse_u32(v);
+        uint64_t n = 0; /* a field that is not a number counts as missing */
+        if (!strcmp(t, "qp") && !parse_num(v, UINT32_MAX, &n)) {
+            dp->qpn = (uint32_t)n;
             seen |= 1;
         }
-        else if (!strcmp(t, "rkey")) {
-            dp->rkey = parse_u32(v);
+        else if (!strcmp(t, "rkey") && !parse_num(v, UINT32_MAX, &n)) {
+            dp->rkey = (uint32_t)n;
             seen |= 2;
         }
-        else if (!strcmp(t, "buffer_addr")) {
-            dp->ring_iova = strtoull(v, NULL, 0);
+        else if (!strcmp(t, "buffer_addr") && !parse_num(v, UINT64_MAX, &n)) {
+            dp->ring_iova = n;
             seen |= 4;
         }
-        else if (!strcmp(t, "slot_size")) {
-            dp->ring_pitch = parse_u32(v);
+        else if (!strcmp(t, "slot_size") && !parse_num(v, UINT32_MAX, &n)) {
+            dp->ring_pitch = (uint32_t)n;
             seen |= 8;
         }
-        else if (!strcmp(t, "num_slots")) {
-            dp->ring_slots = parse_u32(v);
+        else if (!strcmp(t, "num_slots") && !parse_num(v, UINT32_MAX, &n)) {
+            dp->ring_slots = (uint32_t)n;
             seen |= 16;
         }
         else if (!strcmp(t, "peer_ip")) {
@@ -402,7 +446,8 @@ static int parse_endpoint(const char *text, struct hwhs_dp *dp, char *peer_ip, s
     }
     free(copy);
     if (seen != 31) {
-        fprintf(stderr, "run: endpoint needs qp, rkey, buffer_addr, slot_size and num_slots\n");
+        fprintf(stderr, "run: endpoint needs numbers for qp, rkey, buffer_addr, slot_size and "
+                        "num_slots\n");
         return -1;
     }
     return 0;
@@ -497,19 +542,20 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
     uint32_t reply_bytes =
         fr.cuqr ? (uint32_t)sizeof(struct cuqr_response) + fr.arg_len : REPLY_BYTES;
     struct in_addr fa;
-    inet_pton(AF_INET, fpga_ip, &fa);
+    if (inet_pton(AF_INET, fpga_ip, &fa) != 1) {
+        fprintf(stderr, "run: bad -F %s\n", fpga_ip);
+        return 2;
+    }
     struct hwhs_dp dp = {.frame_bytes = FRAME_BYTES};
     int fd = -1;
     if (endpoint) {
         /* cudaq-realtime host: the ring comes from its endpoint, its address from -A and -M */
         char peer_ip[64] = "";
         struct in_addr ra;
-        unsigned m[6];
         if (parse_endpoint(endpoint, &dp, peer_ip, sizeof(peer_ip))) {
             return 2;
         }
-        if (inet_pton(AF_INET, rth_ip, &ra) != 1 ||
-            sscanf(rth_mac, "%x:%x:%x:%x:%x:%x", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) != 6) {
+        if (inet_pton(AF_INET, rth_ip, &ra) != 1 || parse_mac(rth_mac, dp.host_mac)) {
             fprintf(stderr, "run: bad -A %s or -M %s\n", rth_ip, rth_mac);
             return 2;
         }
@@ -519,9 +565,6 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
             return 2;
         }
         dp.host_ip = ntohl(ra.s_addr);
-        for (int k = 0; k < 6; k++) {
-            dp.host_mac[k] = (uint8_t)m[k];
-        }
         dp.imm = 1;
         printf("cudaq-realtime host: qpn 0x%06x rkey 0x%08x ring %u x %u B @ 0x%" PRIx64
                ", %s %s\n",
@@ -545,8 +588,11 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
             close(fd);
             return 1;
         }
-        if (fr.cuqr && !hi.imm) {
-            fprintf(stderr, "run: CUQR needs WRITE_WITH_IMM; start hsb-echo with -f cuqr\n");
+        const uint32_t frame = fr.cuqr ? HSB_HS_FRAME_CUQR : HSB_HS_FRAME_BL16;
+        if (hi.frame != frame) {
+            fprintf(stderr, "run: the coprocessor's frame is %u and this run's %u "
+                            "(0 BL16, 2 CUQR); give hsb-echo the same -f\n",
+                    hi.frame, frame);
             close(fd);
             return 1;
         }

@@ -291,7 +291,7 @@ Other commands: `hsbctl reg <off> [val]`, `hsbctl ecb-rd|ecb-wr <addr> [val]` (a
 ## Run a CUQR Session
 
 `hsbctl` and `hsb-echo` also speak cudaq-realtime's RPC frames (CUQR), so the board can run
-against a cudaq-realtime's realtime host (RTH). The layout is in `common/include/cuqr.h`.
+against cudaq-realtime's realtime host (RTH). The layout is in `common/include/cuqr.h`.
 
 HSB writes each request into ring slot `n mod N` as a UC WRITE_WITH_IMM, with
 `imm = {psn[19:0], slot[11:0]}`. It writes a 64 B window; the slot pitch is a multiple of 128 B. The
@@ -301,7 +301,7 @@ coprocessor answers with a UC SEND of `24 + arg_len` bytes to QP 2.
 | --- | --- | --- |
 | 0-3 | magic `0x43555152` | magic `0x43555153` |
 | 4-7 | `function_id`: `0x191b6322` is `rpc_increment` (`-i`) | `status`: 0, or -1 for an unknown function |
-| 8-11 | `arg_len`: 8 (`-b`, at most 40) | `result_len` |
+| 8-11 | `arg_len`: argument bytes, 8 by default, at most 40 (`-b`) | `result_len` |
 | 12-15 | `request_id`: hwhs stamps its seq here | `request_id`, echoed |
 | 16-23 | `ptp_timestamp`: 0 | `ptp_timestamp`, echoed |
 | 24- | arguments, different every round | results: each argument byte plus 1 |
@@ -312,7 +312,7 @@ hw-loop's pacer compares the first 16 bytes (magic, status, `result_len`). `-v` 
 Against `hsb-echo`:
 
 ```bash
-host/hsb-echo/hsb-echo -d mlx5_1 -c 4 -f cuqr          # on the coprocessor; -S 512 for 512 B slots
+host/hsb-echo/hsb-echo -d mlx5_1 -c 4 -f cuqr          # on the coprocessor; -z 512 for 512 B slots
 hsbctl run -H <coprocessor mgmt ip> -f cuqr -n 10000 -v
 hsbctl run -H <coprocessor mgmt ip> -f cuqr -m hw -n 100000 -P 10
 ```

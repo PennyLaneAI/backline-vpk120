@@ -7,10 +7,10 @@
  * patches/0001). hsb-echo answers with a UC SEND of the request's first 16 bytes to QP 2 (HSB
  * sensor-TX 0).
  *
- *   hsb-echo -d mlx5_1 [-i ib_port] [-g gid_index] [-p tcp_port] [-s slots] [-S pitch] [-c cpu]
+ *   hsb-echo -d mlx5_1 [-i ib_port] [-g gid_index] [-p tcp_port] [-s slots] [-z slot_size] [-c cpu]
  *            [-r] [-I] [-f bl16|cuqr]
  *
- *   -S  slot pitch in bytes, a multiple of 128 (default 128)
+ *   -z  slot size in bytes, a multiple of 128 (default 128), as cudaq-realtime's --slot-size
  *   -r  realtime: SCHED_FIFO and /dev/cpu_dma_latency = 0 (needs root)
  *   -I  ask for WRITE_WITH_IMM instead (stock HSB, imm = {psn[19:0], slot[11:0]}), which takes a
  *       receive per request
@@ -186,7 +186,7 @@ int main(int argc, char **argv)
     int ib_port = 1, gid_index = 3, tcp_port = HSB_HS_PORT, cpu = -1, rt = 0, imm = 0, cuqr = 0, c;
     unsigned slots = 256, pitch = HSB_PAGE;
 
-    while ((c = getopt(argc, argv, "d:i:g:p:s:S:c:rIf:")) != -1) {
+    while ((c = getopt(argc, argv, "d:i:g:p:s:z:c:rIf:")) != -1) {
         switch (c) {
         case 'd':
             devname = optarg;
@@ -203,7 +203,7 @@ int main(int argc, char **argv)
         case 's':
             slots = (unsigned)atoi(optarg);
             break;
-        case 'S':
+        case 'z':
             pitch = (unsigned)atoi(optarg);
             break;
         case 'c':
@@ -221,13 +221,15 @@ int main(int argc, char **argv)
                 return 2;
             }
             cuqr = !strcmp(optarg, "cuqr");
-            imm |= cuqr; /* only a WRITE_WITH_IMM tells which slot a CUQR request is in */
             break;
         default:
             fprintf(stderr, "usage: hsb-echo -d <ibdev> [-i ib_port] [-g gid_index] [-p tcp_port] "
-                            "[-s slots] [-S pitch] [-c cpu] [-r] [-I] [-f bl16|cuqr]\n");
+                            "[-s slots] [-z slot_size] [-c cpu] [-r] [-I] [-f bl16|cuqr]\n");
             return 2;
         }
+    }
+    if (cuqr) {
+        imm = 1; /* only a WRITE_WITH_IMM tells which slot a CUQR request is in */
     }
     if (!devname || slots == 0 || slots > 4096 || pitch == 0 || pitch % HSB_PAGE) {
         fprintf(stderr, "hsb-echo: -d <ibdev> is required; slots must be 1..4096 and the pitch a "
@@ -477,7 +479,8 @@ int main(int argc, char **argv)
             continue;
         }
 
-        /* Idle (CUQR waits on receive completions instead) */
+        /* Idle. A CUQR request arrives as the receive completion polled just below, so the spin
+           goes straight to that poll without a pause. */
         if (!cuqr) {
             cpu_relax();
         }

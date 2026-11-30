@@ -61,6 +61,26 @@ int main(void)
     CHECK(strcmp(peer, "192.168.0.2") == 0);
     CHECK(parse_endpoint("qp=0x123 rkey=456", &dp, peer, sizeof(peer)) != 0);
 
+    /* pasted with CRLF; a field that is not a number is missing, never 0 */
+    CHECK(parse_endpoint("qp=0x123\r\nrkey=456\r\nbuffer_addr=0x0\r\nslot_size=384\r\n"
+                         "num_slots=128\r\n",
+                         &dp, peer, sizeof(peer)) == 0);
+    CHECK(dp.ring_slots == 128);
+    CHECK(parse_endpoint("qp= rkey=456 buffer_addr=0x0 slot_size=384 num_slots=128", &dp, peer,
+                         sizeof(peer)) != 0);
+    CHECK(parse_endpoint("qp=0x123 rkey=xyz buffer_addr=0x0 slot_size=384 num_slots=128", &dp,
+                         peer, sizeof(peer)) != 0);
+    uint64_t n = 0;
+    CHECK(parse_num("0x10", UINT32_MAX, &n) == 0 && n == 16);
+    CHECK(parse_num("-1", UINT32_MAX, &n) != 0);
+    CHECK(parse_num("12abc", UINT32_MAX, &n) != 0);
+    CHECK(parse_num("0x100000000", UINT32_MAX, &n) != 0);
+
+    uint8_t mac[6];
+    CHECK(parse_mac("a0:88:c2:d4:25:e9", mac) == 0 && mac[0] == 0xa0 && mac[5] == 0xe9);
+    CHECK(parse_mac("a0:88:c2:d4:25:1e9", mac) != 0);
+    CHECK(parse_mac("a0:88:c2:d4:25:e9:00", mac) != 0);
+
     if (fails) {
         return 1;
     }
