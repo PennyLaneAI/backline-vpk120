@@ -6,8 +6,7 @@
 #   cips_block            AMD's CIPS hierarchy (amd_procs.tcl), plus M_AXI_LPD enabled
 #   axi_noc_0/1/2         AMD's LPDDR4 NoC (amd_procs.tcl), PS ports only
 #   clk_wizard_hsb        hif (HSB host/sensor, hwhs) / apb / ptp clocks from pl0
-#   axis_* (rx)           MRMAC 32 B @ 644.53 -> 64 B -> hif                -> HSB_RX_AXIS
-#                         (the transmit side, HSB -> MRMAC, is mrmac_tx_cdc in backline_hsb_top)
+#   (MRMAC <-> HSB is mrmac_rx_cdc and mrmac_tx_cdc in backline_hsb_top)
 #   smartconnect_hwhs     FPD 0xA400_0000 -> HWHS_AXI (AXI-Lite in the hif domain)
 #   smartconnect_lpd      LPD -> slot / reply / trace / demo BRAM controllers
 #   axi_bram_ctrl_*       PS side of the hwhs RAMs (exported) and of the demo table
@@ -35,7 +34,6 @@ proc cr_bd_platform { hif_mhz build_id } {
 
   set hif_hz   [expr {round($hif_mhz * 1000000.0)}]
   set pl0_hz   199999817
-  set mrmac_hz 644531250   ;# MRMAC Low Latency mode: the transceiver clocks
 
   # ==================================================================================
   # External interface ports
@@ -66,25 +64,6 @@ proc cr_bd_platform { hif_mhz build_id } {
     set p [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 $n ]
     set_property CONFIG.FREQ_HZ {200000000} $p
   }
-
-  # MRMAC side (mrmac_100g clocks).
-  set MRMAC_RX_AXIS [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:axis_rtl:1.0 MRMAC_RX_AXIS ]
-  set_property -dict [ list \
-   CONFIG.FREQ_HZ $mrmac_hz \
-   CONFIG.HAS_TKEEP {1} \
-   CONFIG.HAS_TLAST {1} \
-   CONFIG.HAS_TREADY {1} \
-   CONFIG.HAS_TSTRB {0} \
-   CONFIG.LAYERED_METADATA {undef} \
-   CONFIG.TDATA_NUM_BYTES {32} \
-   CONFIG.TDEST_WIDTH {0} \
-   CONFIG.TID_WIDTH {0} \
-   CONFIG.TUSER_WIDTH {32} \
-   ] $MRMAC_RX_AXIS
-
-  # HSB host port 0 side (hif clock)
-  set HSB_RX_AXIS [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 HSB_RX_AXIS ]
-  set_property CONFIG.FREQ_HZ $hif_hz $HSB_RX_AXIS
 
   # transport_demo <-> hwhs (hif clock)
   set DEMO_M_AXIS [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 DEMO_M_AXIS ]
@@ -119,7 +98,7 @@ proc cr_bd_platform { hif_mhz build_id } {
 
   set hif_clk [ create_bd_port -dir O -type clk hif_clk ]
   set_property -dict [ list \
-   CONFIG.ASSOCIATED_BUSIF {HWHS_AXI:HSB_RX_AXIS:DEMO_M_AXIS:DEMO_S_AXIS} \
+   CONFIG.ASSOCIATED_BUSIF {HWHS_AXI:DEMO_M_AXIS:DEMO_S_AXIS} \
    CONFIG.ASSOCIATED_RESET {hif_resetn} \
    CONFIG.FREQ_HZ $hif_hz \
    ] $hif_clk
@@ -130,11 +109,6 @@ proc cr_bd_platform { hif_mhz build_id } {
   set ptp_clk [ create_bd_port -dir O -type clk ptp_clk ]
   set_property CONFIG.FREQ_HZ {100000000} $ptp_clk
   create_bd_port -dir O clk_locked
-
-  set cmac_rx_clk [ create_bd_port -dir I -type clk -freq_hz $mrmac_hz cmac_rx_clk ]
-  set_property -dict [ list CONFIG.ASSOCIATED_BUSIF {MRMAC_RX_AXIS} CONFIG.ASSOCIATED_RESET {cmac_rx_resetn} ] $cmac_rx_clk
-  set cmac_rx_resetn [ create_bd_port -dir I -type rst cmac_rx_resetn ]
-  set_property CONFIG.POLARITY {ACTIVE_LOW} $cmac_rx_resetn
 
   # GT control
   create_bd_port -dir O -from 7 -to 0 gt_line_rate
@@ -196,32 +170,6 @@ proc cr_bd_platform { hif_mhz build_id } {
 
   create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_hif
   create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_apb
-
-  # ==================================================================================
-  # MRMAC <-> HSB host port 0
-  # ==================================================================================
-  set axis_dwidth_rx [ create_bd_cell -type ip -vlnv xilinx.com:ip:axis_dwidth_converter:1.1 axis_dwidth_rx ]
-  set_property -dict [list \
-    CONFIG.HAS_MI_TKEEP {1} \
-    CONFIG.HAS_TKEEP {1} \
-    CONFIG.HAS_TLAST {1} \
-    CONFIG.M_TDATA_NUM_BYTES {64} \
-    CONFIG.S_TDATA_NUM_BYTES {32} \
-    CONFIG.TUSER_BITS_PER_BYTE {1} \
-  ] $axis_dwidth_rx
-
-  # HSB stores whole frames itself and never stalls once up
-  set axis_fifo_rx_cdc [ create_bd_cell -type ip -vlnv xilinx.com:ip:axis_data_fifo:2.0 axis_fifo_rx_cdc ]
-  set_property -dict [list \
-    CONFIG.FIFO_DEPTH {32} \
-    CONFIG.FIFO_MEMORY_TYPE {distributed} \
-    CONFIG.IS_ACLK_ASYNC {1} \
-    CONFIG.TUSER_WIDTH {64} \
-    CONFIG.HAS_TKEEP {1} \
-    CONFIG.HAS_TLAST {1} \
-    CONFIG.TDATA_NUM_BYTES {64} \
-  ] $axis_fifo_rx_cdc
-
 
   # ==================================================================================
   # PS -> hwhs / BRAM / GPIO
@@ -359,11 +307,6 @@ proc cr_bd_platform { hif_mhz build_id } {
   connect_bd_intf_net [get_bd_intf_pins transport_demo_0/m_axis] [get_bd_intf_ports DEMO_M_AXIS]
   connect_bd_intf_net [get_bd_intf_ports DEMO_S_AXIS] [get_bd_intf_pins transport_demo_0/s_axis]
 
-  # MRMAC <-> HSB
-  connect_bd_intf_net [get_bd_intf_ports MRMAC_RX_AXIS] [get_bd_intf_pins axis_dwidth_rx/S_AXIS]
-  connect_bd_intf_net [get_bd_intf_pins axis_dwidth_rx/M_AXIS] [get_bd_intf_pins axis_fifo_rx_cdc/S_AXIS]
-  connect_bd_intf_net [get_bd_intf_pins axis_fifo_rx_cdc/M_AXIS] [get_bd_intf_ports HSB_RX_AXIS]
-
   # ==================================================================================
   # Port connections
   # ==================================================================================
@@ -397,7 +340,7 @@ proc cr_bd_platform { hif_mhz build_id } {
   connect_bd_net [get_bd_pins cips_block/peripheral_reset] [get_bd_pins clk_wizard_hsb/reset]
 
   # hif domain
-  connect_bd_net [get_bd_pins clk_wizard_hsb/hif_clk] [get_bd_ports hif_clk] [get_bd_pins proc_sys_reset_hif/slowest_sync_clk] [get_bd_pins smartconnect_hwhs/aclk1] [get_bd_pins smartconnect_lpd/aclk1] [get_bd_pins axi_bram_ctrl_slot/s_axi_aclk] [get_bd_pins axi_bram_ctrl_reply/s_axi_aclk] [get_bd_pins axi_bram_ctrl_trace/s_axi_aclk] [get_bd_pins axi_bram_ctrl_demo_a/s_axi_aclk] [get_bd_pins axi_bram_ctrl_demo_b/s_axi_aclk] [get_bd_pins transport_demo_0/clk] [get_bd_pins axis_fifo_rx_cdc/m_axis_aclk]
+  connect_bd_net [get_bd_pins clk_wizard_hsb/hif_clk] [get_bd_ports hif_clk] [get_bd_pins proc_sys_reset_hif/slowest_sync_clk] [get_bd_pins smartconnect_hwhs/aclk1] [get_bd_pins smartconnect_lpd/aclk1] [get_bd_pins axi_bram_ctrl_slot/s_axi_aclk] [get_bd_pins axi_bram_ctrl_reply/s_axi_aclk] [get_bd_pins axi_bram_ctrl_trace/s_axi_aclk] [get_bd_pins axi_bram_ctrl_demo_a/s_axi_aclk] [get_bd_pins axi_bram_ctrl_demo_b/s_axi_aclk] [get_bd_pins transport_demo_0/clk]
   connect_bd_net [get_bd_pins proc_sys_reset_hif/peripheral_aresetn] [get_bd_ports hif_resetn] [get_bd_pins axi_bram_ctrl_slot/s_axi_aresetn] [get_bd_pins axi_bram_ctrl_reply/s_axi_aresetn] [get_bd_pins axi_bram_ctrl_trace/s_axi_aresetn] [get_bd_pins axi_bram_ctrl_demo_a/s_axi_aresetn] [get_bd_pins axi_bram_ctrl_demo_b/s_axi_aresetn] [get_bd_pins transport_demo_0/resetn]
 
   # apb / ptp
@@ -405,10 +348,6 @@ proc cr_bd_platform { hif_mhz build_id } {
   connect_bd_net [get_bd_pins proc_sys_reset_apb/peripheral_aresetn] [get_bd_ports apb_resetn]
   connect_bd_net [get_bd_pins clk_wizard_hsb/ptp_clk] [get_bd_ports ptp_clk]
   connect_bd_net [get_bd_pins clk_wizard_hsb/locked] [get_bd_ports clk_locked] [get_bd_pins proc_sys_reset_hif/dcm_locked] [get_bd_pins proc_sys_reset_apb/dcm_locked]
-
-  # MRMAC clocks
-  connect_bd_net [get_bd_ports cmac_rx_clk] [get_bd_pins axis_dwidth_rx/aclk] [get_bd_pins axis_fifo_rx_cdc/s_axis_aclk]
-  connect_bd_net [get_bd_ports cmac_rx_resetn] [get_bd_pins axis_dwidth_rx/aresetn] [get_bd_pins axis_fifo_rx_cdc/s_axis_aresetn]
 
   # GPIOs
   connect_bd_net [get_bd_pins xlconstant_build_id/dout] [get_bd_pins axi_gpio_id/gpio_io_i]

@@ -102,7 +102,7 @@ Everything VPK120-specific lives outside that directory:
 | /hw/rtl/hsb_cfg | `HOLOLINK_def.svh`: HSB build configuration for the VPK120 |
 | /hw/rtl/hwhs | hwhs-hsb: registers, round engine, slot/reply/trace RAMs, ECB mailbox |
 | /hw/rtl/demo | `transport_demo.v`, the hw-loop syndrome pacer (unchanged from the ERNIC build) |
-| /hw/rtl/top | `backline_hsb_top.sv`: MRMAC (`mrmac_100g.sv`, `mrmac_tx_cdc.sv`) + platform BD + HSB + hwhs |
+| /hw/rtl/top | `backline_hsb_top.sv`: MRMAC (`mrmac_100g.sv`, `mrmac_rx_cdc.sv`, `mrmac_tx_cdc.sv`) + platform BD + HSB + hwhs |
 | /hw/bd | `platform.tcl` (block design). `amd_procs.tcl` takes the CIPS, NoC and MRMAC procs from AMD's Tcl at build time |
 | /hw/constraints | Clock groups; HSB's RAM style |
 | /hw/scripts | `create_project.tcl`, `build.tcl` (Vivado 2024.2, batch) |

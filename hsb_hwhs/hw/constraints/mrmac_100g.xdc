@@ -19,6 +19,11 @@ set quad     $mrmac/gt_quad_base/inst/quad_inst
 set_max_delay -datapath_only 3.100 -from [get_cells -hier -filter {NAME =~ *u_mrmac_tx_cdc/*mem_reg* && REF_NAME =~ RAM*}] \
     -to [get_cells -hier -filter {NAME =~ *u_mrmac_tx_cdc/* && IS_SEQUENTIAL}]
 
+# mrmac_rx_cdc's RAM, written on the receive clock: a word is read two hif clocks or more after the
+# word count that covers it reaches hif.
+set_max_delay -datapath_only 3.100 -from [get_cells -hier -filter {NAME =~ *u_mrmac_rx_cdc/*_ram_reg* && REF_NAME =~ RAM?32}] \
+    -to [get_cells -hier -filter {NAME =~ *u_mrmac_rx_cdc/* && IS_SEQUENTIAL}]
+
 # Our logic on lane 0's transmit clock has almost nothing between registers, so its timing is
 # mostly wire length. mrmac_tx_cdc and the other transmit loads go in MRMAC's clock region, as a
 # hard pblock (Vivado makes clock-region pblocks soft).

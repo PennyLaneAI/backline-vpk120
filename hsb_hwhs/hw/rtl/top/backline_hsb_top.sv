@@ -9,7 +9,7 @@
 //   u_mrmac           mrmac_100g: the 100G MAC (MRMAC in Low Latency mode)
 //      |
 //   i_platform        block design: CIPS (A72), LPDDR4, clocks, BRAM controllers,
-//      |              transport_demo, and the MAC <-> HSB width and clock converters
+//      |              transport_demo (mrmac_rx_cdc / mrmac_tx_cdc connect the MAC and HSB)
 //   u_hsb             NVIDIA HSB (HOLOLINK_top):
 //      |                - host port 0 is the 100G MAC (hif0_*)
 //      |                - host port 1 is hwhs's ECB mailbox (hif_*[HIF_ECB] <-> hwhs ecb_*)
@@ -383,6 +383,26 @@ module backline_hsb_top
   wire [31:0]  syn_sum, syn_depth, reply_seq_off, freq_span_mask, lfsr_seed;
   wire [63:0]  freq_num;
 
+  //------------------------------------------------------------------------------------------//
+  // MRMAC RX: 32 B beats at 644.53 MHz to HSB host port 0's 64 B words at hif
+  //------------------------------------------------------------------------------------------//
+  mrmac_rx_cdc u_mrmac_rx_cdc (
+    .s_clk    ( rx_axis_clk     ),
+    .s_rst    ( rx_axis_rst     ),
+    .s_tdata  ( rx_axis_tdata   ),
+    .s_tkeep  ( rx_axis_tkeep   ),
+    .s_tlast  ( rx_axis_tlast   ),
+    .s_tuser  ( rx_axis_tuser   ),
+    .s_tvalid ( rx_gate_tvalid  ),
+    .m_clk    ( hif_clk         ),
+    .m_rst    ( !hif_resetn     ),
+    .m_tdata  ( hif0_rx_tdata   ),
+    .m_tkeep  ( hif0_rx_tkeep   ),
+    .m_tlast  ( hif0_rx_tlast   ),
+    .m_tuser  ( hif0_rx_tuser   ),
+    .m_tvalid ( hif0_rx_tvalid  )
+  );
+
   platform_wrapper i_platform (
     .lpddr4_clk1_clk_n        ( lpddr4_clk1_clk_n        ),
     .lpddr4_clk1_clk_p        ( lpddr4_clk1_clk_p        ),
@@ -546,21 +566,6 @@ module backline_hsb_top
     .gt_reset_tx_datapath_in  ( gt_reset_tx_datapath_in  ),
     .stat_mst_reset_done      ( stat_mst_reset_done      ),
 
-    // MRMAC 256b <-> HSB host port 0 512b
-    .cmac_rx_clk              ( rx_axis_clk              ),
-    .cmac_rx_resetn           ( rx_axis_rstn             ),
-    .MRMAC_RX_AXIS_tdata      ( rx_axis_tdata            ),
-    .MRMAC_RX_AXIS_tkeep      ( rx_axis_tkeep            ),
-    .MRMAC_RX_AXIS_tlast      ( rx_axis_tlast            ),
-    .MRMAC_RX_AXIS_tuser      ( {32{rx_axis_tuser}}      ),   // frame error on every byte, see platform.tcl
-    .MRMAC_RX_AXIS_tvalid     ( rx_gate_tvalid           ),
-    .MRMAC_RX_AXIS_tready     (                          ),   // MRMAC RX cannot stall
-    .HSB_RX_AXIS_tdata        ( hif0_rx_tdata            ),
-    .HSB_RX_AXIS_tkeep        ( hif0_rx_tkeep            ),
-    .HSB_RX_AXIS_tlast        ( hif0_rx_tlast            ),
-    .HSB_RX_AXIS_tuser        ( hif0_rx_tuser            ),
-    .HSB_RX_AXIS_tvalid       ( hif0_rx_tvalid           ),
-    .HSB_RX_AXIS_tready       ( hif0_rx_tready           ),
 
     // hwhs
     .HWHS_AXI_araddr          ( hwhs_axi_araddr          ),

@@ -73,6 +73,7 @@ add_files -norecurse -fileset $src [concat \
     [list [file join $repo hw rtl demo transport_demo.v] \
           [file join $repo hw rtl top mrmac_100g.sv] \
           [file join $repo hw rtl top mrmac_tx_cdc.sv] \
+          [file join $repo hw rtl top mrmac_rx_cdc.sv] \
           [file join $repo hw rtl top backline_hsb_top.sv]] ]
 
 set_property verilog_define [list HIF_CLK_FREQ=$hif_hz BACKLINE_BUILD_ID=$build_id] $src
