@@ -32,10 +32,9 @@ module mrmac_100g (
     output wire         s_axi_rvalid,
     input  wire         s_axi_rready,
 
-    // Frames to send
+    // Frames to send, straight to MRMAC: drive them from registers
     output wire         tx_axis_clk,
     output wire         tx_axis_rst,
-    output wire         tx_axis_rstn,
     input  wire [255:0] tx_axis_tdata,
     input  wire [31:0]  tx_axis_tkeep,
     input  wire         tx_axis_tlast,
@@ -136,37 +135,8 @@ module mrmac_100g (
         .dest_clk  ( rx_axis_clk ),
         .dest_arst ( rx_axis_rst )
     );
-    assign tx_axis_rstn = !tx_axis_rst;
     assign rx_axis_rstn = !rx_axis_rst;
     assign stat_mst_reset_done = rx_reset_done;
-
-    //--------------------------------------------------------------------------------------//
-    // Transmit: one register stage between the FIFO and MRMAC, so MRMAC's tready only drives
-    // this stage. Two entries, so it passes a beat every clock.
-    //--------------------------------------------------------------------------------------//
-    localparam int TW = 256 + 32 + 1;
-    logic [TW-1:0] tx_out, tx_spare;
-    logic          tx_out_v, tx_spare_v;
-    wire           mac_tready;
-
-    assign tx_axis_tready = !tx_spare_v;
-
-    always_ff @(posedge tx_axis_clk) begin
-        if (tx_axis_rst) begin
-            tx_out_v   <= 1'b0;
-            tx_spare_v <= 1'b0;
-        end else if (!tx_out_v || mac_tready) begin
-            tx_out_v   <= tx_spare_v || tx_axis_tvalid;
-            tx_spare_v <= 1'b0;
-        end else if (tx_axis_tvalid && !tx_spare_v) begin
-            tx_spare_v <= 1'b1;
-        end
-        if (!tx_out_v || mac_tready) tx_out <= tx_spare_v ? tx_spare : {tx_axis_tdata, tx_axis_tkeep, tx_axis_tlast};
-        if (!tx_spare_v) tx_spare <= {tx_axis_tdata, tx_axis_tkeep, tx_axis_tlast};
-    end
-
-    wire [255:0] tx_d = tx_out[TW-1:33];
-    wire [31:0]  tx_k = tx_out[32:1];
 
     //--------------------------------------------------------------------------------------//
     // MRMAC block design. The 256-bit bus is four 64-bit lanes, each with its own byte enables;
@@ -279,17 +249,17 @@ module mrmac_100g (
         .pm_tick             ( 4'd0 ),
 
         // Port 0 frames. In Low Latency mode the other ports have no frame interface.
-        .tx_axis_tdata0      ( tx_d[63:0]    ),
-        .tx_axis_tdata1      ( tx_d[127:64]  ),
-        .tx_axis_tdata2      ( tx_d[191:128] ),
-        .tx_axis_tdata3      ( tx_d[255:192] ),
-        .tx_axis_tkeep_user0 ( {3'b0, tx_k[7:0]}   ),
-        .tx_axis_tkeep_user1 ( {3'b0, tx_k[15:8]}  ),
-        .tx_axis_tkeep_user2 ( {3'b0, tx_k[23:16]} ),
-        .tx_axis_tkeep_user3 ( {3'b0, tx_k[31:24]} ),
-        .tx_axis_tvalid_0    ( tx_out_v  ),
-        .tx_axis_tlast_0     ( tx_out[0] ),
-        .tx_axis_tready_0    ( mac_tready ),
+        .tx_axis_tdata0      ( tx_axis_tdata[63:0]    ),
+        .tx_axis_tdata1      ( tx_axis_tdata[127:64]  ),
+        .tx_axis_tdata2      ( tx_axis_tdata[191:128] ),
+        .tx_axis_tdata3      ( tx_axis_tdata[255:192] ),
+        .tx_axis_tkeep_user0 ( {3'b0, tx_axis_tkeep[7:0]}   ),
+        .tx_axis_tkeep_user1 ( {3'b0, tx_axis_tkeep[15:8]}  ),
+        .tx_axis_tkeep_user2 ( {3'b0, tx_axis_tkeep[23:16]} ),
+        .tx_axis_tkeep_user3 ( {3'b0, tx_axis_tkeep[31:24]} ),
+        .tx_axis_tvalid_0    ( tx_axis_tvalid ),
+        .tx_axis_tlast_0     ( tx_axis_tlast  ),
+        .tx_axis_tready_0    ( tx_axis_tready ),
         .tx_axis_tvalid_1    ( 1'b0 ),
         .tx_axis_tvalid_2    ( 1'b0 ),
         .tx_axis_tvalid_3    ( 1'b0 ),

@@ -5,7 +5,7 @@
 # hw/sim/run.sh [lint|sim|all]   (default: all)
 #
 #   lint  Verilator lint of backline_hsb_top
-#   sim   tb_hwhs_engine, tb_hwhs_hsb, tb_vp_bypass, tb_rx_parser, tb_stx_strip and tb_mrmac_tx_fifo
+#   sim   tb_hwhs_engine, tb_hwhs_hsb, tb_vp_bypass, tb_rx_parser, tb_stx_strip and tb_mrmac_tx_cdc
 #
 # Needs Verilator >= 5.048.
 set -euo pipefail
@@ -33,7 +33,7 @@ if [ "$what" = lint ] || [ "$what" = all ]; then
         -Wno-UNDRIVEN -Wno-PINCONNECTEMPTY -Wno-TIMESCALEMOD -Wno-PROCASSINIT \
         --top-module backline_hsb_top +incdir+"$REPO/hw/rtl/hsb_cfg" -f "$OUT/hsb.f" \
         "$HERE/xpm_models.sv" "$HERE/lint_stubs.sv" "${RTL[@]}" "$REPO/hw/rtl/top/mrmac_100g.sv" \
-        "$REPO/hw/rtl/top/mrmac_tx_fifo.sv" \
+        "$REPO/hw/rtl/top/mrmac_tx_cdc.sv" \
         "$REPO/hw/rtl/top/backline_hsb_top.sv" \
         2>&1 | grep -E '^%(Error|Warning)' | grep -v '/third_party/' || true
 fi
@@ -87,10 +87,12 @@ if [ "$what" = sim ] || [ "$what" = all ]; then
     echo "== run tb_stx_strip +gaps"
     "$OUT/obj_strip/tb_stx_strip" +gaps
 
-    echo "== build tb_mrmac_tx_fifo"
-    verilator --binary --timing --assert -j 0 "${WARN[@]}" --top-module tb_mrmac_tx_fifo -Mdir "$OUT/obj_txfifo" \
-        "$REPO/hw/rtl/top/mrmac_tx_fifo.sv" "$HERE/tb_mrmac_tx_fifo.sv" -o tb_mrmac_tx_fifo \
-        > "$OUT/build_txfifo.log" 2>&1 || { tail -40 "$OUT/build_txfifo.log"; exit 1; }
-    echo "== run tb_mrmac_tx_fifo"
-    "$OUT/obj_txfifo/tb_mrmac_tx_fifo"
+    echo "== build tb_mrmac_tx_cdc"
+    verilator --binary --timing --assert -j 0 "${WARN[@]}" --top-module tb_mrmac_tx_cdc -Mdir "$OUT/obj_txcdc" \
+        "$HERE/xpm_models.sv" "$REPO/hw/rtl/top/mrmac_tx_cdc.sv" "$HERE/tb_mrmac_tx_cdc.sv" -o tb_mrmac_tx_cdc \
+        > "$OUT/build_txcdc.log" 2>&1 || { tail -40 "$OUT/build_txcdc.log"; exit 1; }
+    echo "== run tb_mrmac_tx_cdc"
+    "$OUT/obj_txcdc/tb_mrmac_tx_cdc"
+    echo "== run tb_mrmac_tx_cdc +busy"
+    "$OUT/obj_txcdc/tb_mrmac_tx_cdc" +busy
 fi

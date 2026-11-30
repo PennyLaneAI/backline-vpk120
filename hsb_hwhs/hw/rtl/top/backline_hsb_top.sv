@@ -212,10 +212,7 @@ module backline_hsb_top
   wire [255:0] tx_axis_tdata;
   wire [31:0]  tx_axis_tkeep;
   wire         tx_axis_tlast, tx_axis_tvalid, tx_axis_tready;
-  wire [255:0] mac_tx_tdata;     // platform -> mrmac_tx_fifo
-  wire [31:0]  mac_tx_tkeep;
-  wire         mac_tx_tlast, mac_tx_tvalid, mac_tx_tready;
-  wire         tx_axis_clk, tx_axis_rst, tx_axis_rstn;
+  wire         tx_axis_clk, tx_axis_rst;
 
   mrmac_100g u_mrmac (
     .rx_axis_tdata                    ( rx_axis_tdata           ),
@@ -233,7 +230,6 @@ module backline_hsb_top
     .tx_axis_tready                   ( tx_axis_tready          ),
     .tx_axis_clk                      ( tx_axis_clk             ),
     .tx_axis_rst                      ( tx_axis_rst             ),
-    .tx_axis_rstn                     ( tx_axis_rstn            ),
     .gt_line_rate                     ( gt_line_rate            ),
     .gt_loopback                      ( gt_loopback             ),
     .gt_txprecursor                   ( gt_txprecursor          ),
@@ -325,21 +321,25 @@ module backline_hsb_top
   wire rx_gate_tvalid = rx_axis_tvalid && (rx_in_pkt ? rx_pass : hsb_up_rx);
 
   //------------------------------------------------------------------------------------------//
-  // MRMAC TX: MRMAC cannot take a gap inside a frame, so each frame is stored whole first.
+  // MRMAC TX: HSB host port 0's 64 B words at hif to MRMAC's 32 B beats, each frame stored whole
+  // first because MRMAC cannot take a gap inside a frame. It holds HOST_MTU plus the Ethernet
+  // header and a VLAN tag.
   //------------------------------------------------------------------------------------------//
-  mrmac_tx_fifo #(.DW(256), .DEPTH(64)) u_mrmac_tx_fifo (
-    .clk      ( tx_axis_clk    ),
-    .rst      ( tx_axis_rst    ),
-    .s_tdata  ( mac_tx_tdata   ),
-    .s_tkeep  ( mac_tx_tkeep   ),
-    .s_tlast  ( mac_tx_tlast   ),
-    .s_tvalid ( mac_tx_tvalid  ),
-    .s_tready ( mac_tx_tready  ),
-    .m_tdata  ( tx_axis_tdata  ),
-    .m_tkeep  ( tx_axis_tkeep  ),
-    .m_tlast  ( tx_axis_tlast  ),
-    .m_tvalid ( tx_axis_tvalid ),
-    .m_tready ( tx_axis_tready )
+  mrmac_tx_cdc #(.AW($clog2((`HOST_MTU + 18 + 63) / 64))) u_mrmac_tx_cdc (
+    .s_clk    ( hif_clk         ),
+    .s_rst    ( !hif_resetn     ),
+    .s_tdata  ( hif0_tx_tdata   ),
+    .s_tkeep  ( hif0_tx_tkeep   ),
+    .s_tlast  ( hif0_tx_tlast   ),
+    .s_tvalid ( hif0_tx_tvalid  ),
+    .s_tready ( hif0_tx_tready  ),
+    .m_clk    ( tx_axis_clk     ),
+    .m_rst    ( tx_axis_rst     ),
+    .m_tdata  ( tx_axis_tdata   ),
+    .m_tkeep  ( tx_axis_tkeep   ),
+    .m_tlast  ( tx_axis_tlast   ),
+    .m_tvalid ( tx_axis_tvalid  ),
+    .m_tready ( tx_axis_tready  )
   );
 
   //------------------------------------------------------------------------------------------//
@@ -555,24 +555,12 @@ module backline_hsb_top
     .MRMAC_RX_AXIS_tuser      ( {32{rx_axis_tuser}}      ),   // frame error on every byte, see platform.tcl
     .MRMAC_RX_AXIS_tvalid     ( rx_gate_tvalid           ),
     .MRMAC_RX_AXIS_tready     (                          ),   // MRMAC RX cannot stall
-    .cmac_tx_clk              ( tx_axis_clk              ),
-    .cmac_tx_resetn           ( tx_axis_rstn             ),
-    .MRMAC_TX_AXIS_tdata      ( mac_tx_tdata             ),
-    .MRMAC_TX_AXIS_tkeep      ( mac_tx_tkeep             ),
-    .MRMAC_TX_AXIS_tlast      ( mac_tx_tlast             ),
-    .MRMAC_TX_AXIS_tvalid     ( mac_tx_tvalid            ),
-    .MRMAC_TX_AXIS_tready     ( mac_tx_tready            ),
     .HSB_RX_AXIS_tdata        ( hif0_rx_tdata            ),
     .HSB_RX_AXIS_tkeep        ( hif0_rx_tkeep            ),
     .HSB_RX_AXIS_tlast        ( hif0_rx_tlast            ),
     .HSB_RX_AXIS_tuser        ( hif0_rx_tuser            ),
     .HSB_RX_AXIS_tvalid       ( hif0_rx_tvalid           ),
     .HSB_RX_AXIS_tready       ( hif0_rx_tready           ),
-    .HSB_TX_AXIS_tdata        ( hif0_tx_tdata            ),
-    .HSB_TX_AXIS_tkeep        ( hif0_tx_tkeep            ),
-    .HSB_TX_AXIS_tlast        ( hif0_tx_tlast            ),
-    .HSB_TX_AXIS_tvalid       ( hif0_tx_tvalid           ),
-    .HSB_TX_AXIS_tready       ( hif0_tx_tready           ),
 
     // hwhs
     .HWHS_AXI_araddr          ( hwhs_axi_araddr          ),

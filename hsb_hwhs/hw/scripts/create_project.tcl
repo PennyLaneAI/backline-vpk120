@@ -72,7 +72,7 @@ add_files -norecurse -fileset $src [concat \
     [lsort [glob [file join $repo hw rtl hwhs *.v]]] \
     [list [file join $repo hw rtl demo transport_demo.v] \
           [file join $repo hw rtl top mrmac_100g.sv] \
-          [file join $repo hw rtl top mrmac_tx_fifo.sv] \
+          [file join $repo hw rtl top mrmac_tx_cdc.sv] \
           [file join $repo hw rtl top backline_hsb_top.sv]] ]
 
 set_property verilog_define [list HIF_CLK_FREQ=$hif_hz BACKLINE_BUILD_ID=$build_id] $src
@@ -120,5 +120,8 @@ set_property target_constrs_file [get_files backline_hsb.xdc] $con
 
 # Explore directives and post-route phys_opt, to close timing at 250 MHz (~2x run time)
 set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
+# Fan-out replication and retiming on the 644.53 MHz MAC-side logic
+set_property STEPS.PHYS_OPT_DESIGN.ARGS.DIRECTIVE AggressiveExplore [get_runs impl_1]
+set_property STEPS.POST_ROUTE_PHYS_OPT_DESIGN.ARGS.DIRECTIVE AggressiveExplore [get_runs impl_1]
 
 puts "INFO: created [get_property DIRECTORY [current_project]]/$proj_name.xpr"
