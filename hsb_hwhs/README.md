@@ -260,7 +260,7 @@ Check, in order:
 | `mrmac-up -f` | `FEC_CONFIG1` | Coprocessor port | Bit errors |
 | --- | --- | --- | --- |
 | `rs` (default) | `0x1008` | FEC auto | Corrected |
-| `mark` | `0x1028` | FEC auto | Detected, the frame is dropped; lower latency |
+| `mark` | `0x1028` | FEC auto | The coprocessor port corrects them; the board drops the frame; lower latency |
 | `off` | `0x0000` | FEC off | The frame is dropped; lowest latency |
 
 For `off`, turn FEC off on the coprocessor port first, then run `mrmac-up -f off` on the board:
@@ -269,7 +269,12 @@ For `off`, turn FEC off on the coprocessor port first, then run `mrmac-up -f off
 sudo ethtool --set-fec <roce netdev> encoding off    # encoding auto to go back
 ```
 
-Check the `mrmac-up -s` to see which mode that board is using, the last field of its status is `FEC_CONFIG1`
+With `mark`, both ends still send RS-FEC and the coprocessor port still corrects what it receives.
+Only the board skips correction: it detects a bit error and drops that frame instead of repairing it,
+which saves about 40 ns of the round trip.
+
+`mrmac-up -s` only prints the link status and leaves the link as it is.
+It names the FEC mode the board is in, for example `FEC rs (FEC_CONFIG1 0x1008)`.
 
 ## Run a Session
 

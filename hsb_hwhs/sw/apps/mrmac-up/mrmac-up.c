@@ -12,7 +12,7 @@
  * No pause frames: HSB does not use flow control.
  *
  *   mrmac-up [-s] [-t timeout_s] [-f rs|mark|off]
- *     -s  only print the link status
+ *     -s  only print the link status and FEC mode; the link is left as it is
  *     -f  FEC:
  *             rs = RS(528,514) (default),
  *             mark = check and mark errors without correcting them,
@@ -129,14 +129,24 @@ static int gt_reset(void)
     return gt_rx_reset();
 }
 
+/* The FEC mode FEC_CONFIG1 holds, as -f names it. */
+static const char *fec_name(uint32_t v)
+{
+    return v == MRMAC_FEC_RS     ? "rs"
+           : v == MRMAC_FEC_MARK ? "mark"
+           : v == MRMAC_FEC_OFF  ? "off"
+                                 : "?";
+}
+
 static void print_status(void)
 {
     uint32_t rx = rd(mac, MRMAC_RX_STS), tx = rd(mac, MRMAC_TX_STS),
              bl = rd(mac, MRMAC_STATRX_BLKLCK);
+    uint32_t fec_cfg = rd(mac, MRMAC_FEC_CONFIG1);
     printf("MRMAC: RX_STS 0x%08x (status %u aligned %u) BLKLCK 0x%05x TX_STS 0x%08x GT reset done "
-           "0x%x FEC_CONFIG1 0x%04x\n",
+           "0x%x FEC %s (FEC_CONFIG1 0x%04x)\n",
            rx, rx & 1, (rx >> 1) & 1, bl & MRMAC_RX_100G_BLKLCK_MASK, tx,
-           rd(gt_lock, GPIO_DATA) & GT_LOCK_MASK, rd(mac, MRMAC_FEC_CONFIG1));
+           rd(gt_lock, GPIO_DATA) & GT_LOCK_MASK, fec_name(fec_cfg), fec_cfg);
 }
 
 static int wait_link(double timeout_s)
