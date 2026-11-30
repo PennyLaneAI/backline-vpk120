@@ -1,0 +1,94 @@
+From: Hongsheng Zheng <hongsheng.zheng@xanadu.ai>
+Date: Fri, 20 Nov 2026 19:30:00 -0500
+Subject: [PATCH] sensor_tx: drop the RoCE header and ICRC in one stage
+
+sensor_tx_pkt_proc removes each frame's 54-byte header with axis_drop and its
+4-byte ICRC with axis_drop_tail, which holds two beats to see whether the next
+beat is only ICRC. When the header and ICRC fit in one beat, the last beat's
+tkeep already says where the payload ends, so both are now dropped in one
+registered stage. A frame's last payload beat comes out one cycle sooner.
+Idle cycles inside a frame still work.
+---
+diff -ruN a/sensor_tx/sensor_tx_pkt_proc.sv b/sensor_tx/sensor_tx_pkt_proc.sv
+--- a/sensor_tx/sensor_tx_pkt_proc.sv	2026-11-20 18:29:44
++++ b/sensor_tx/sensor_tx_pkt_proc.sv	2026-11-20 18:40:14
+@@ -70,9 +70,70 @@
+ 
+ genvar i,k;
+ 
++// With the header and ICRC in one beat, the last beat's tkeep says where the payload ends, so both
++// are dropped in one registered stage instead of axis_drop and axis_drop_tail's lookahead.
++localparam ONE_STAGE   = (HDR_BYTES + ICRC_BYTES) <= KEEP_WIDTH;
++localparam FIRST_BYTES = KEEP_WIDTH - HDR_BYTES;   // payload bytes in a frame's first beat
++
+ generate
+   for (k=0;k<NUM_HOST;k=k+1) begin: gen_stx_pre_proc
++   if (ONE_STAGE) begin: gen_one_stage
++    logic                       first;      // the next beat starts a frame
++    logic                       pad;        // the rest of the last beat goes out this cycle
++    logic [AXI_DWIDTH-1:0]      prev;       // the frame's previous beat
++    logic [DEST_USER_WIDTH-1:0] prev_user;
++    logic [FIRST_BYTES-1:0]     pad_keep;
++    logic [KEEP_WIDTH+FIRST_BYTES-1:0] keep;  // payload bytes from the merged beat on, ICRC removed
++    logic                       o_valid, o_last;
++    logic [AXI_DWIDTH-1:0]      o_data;
++    logic [KEEP_WIDTH-1:0]      o_keep;
++    logic [DEST_USER_WIDTH-1:0] o_user;
+ 
++    assign keep = {i_axis_tkeep[k], {FIRST_BYTES{1'b1}}} >> ICRC_BYTES;
++
++    always_ff @(posedge host_clk) begin
++      if (host_rst) begin
++        first   <= '1;
++        pad     <= '0;
++        o_valid <= '0;
++      end
++      else begin
++        o_valid <= (i_axis_tvalid[k] && !first) || pad;
++        pad     <= i_axis_tvalid[k] && i_axis_tlast[k] && keep[KEEP_WIDTH];
++        if (i_axis_tvalid[k]) begin
++          first <= i_axis_tlast[k];
++        end
++      end
++    end
++
++    always_ff @(posedge host_clk) begin
++      if (pad) begin
++        o_data <= {'0, prev[HDR_BYTES*8+:FIRST_BYTES*8]};
++        o_keep <= {'0, pad_keep};
++        o_last <= '1;
++        o_user <= prev_user;
++      end
++      else begin
++        o_data <= {i_axis_tdata[k][0+:HDR_BYTES*8], prev[HDR_BYTES*8+:FIRST_BYTES*8]};
++        o_keep <= keep[KEEP_WIDTH-1:0];
++        o_last <= i_axis_tlast[k] && !keep[KEEP_WIDTH];
++        o_user <= i_dest_info[k][56:49];
++      end
++      if (i_axis_tvalid[k]) begin
++        prev      <= i_axis_tdata[k];
++        prev_user <= i_dest_info[k][56:49];
++        pad_keep  <= keep[KEEP_WIDTH+:FIRST_BYTES];
++      end
++    end
++
++    assign raw_axis_tvalid[k] = o_valid;
++    assign raw_axis_tdata [k] = o_data;
++    assign raw_axis_tlast [k] = o_last;
++    assign raw_axis_tuser [k] = o_user;
++    assign raw_axis_tkeep [k] = o_keep;
++   end
++   else begin: gen_drop
++
+     //Drop Header Data - tuser carries dest_info[56:49] through pipeline
+     axis_drop #(
+       .DROP_WIDTH                     (HDR_BYTES*8),
+@@ -114,7 +175,7 @@
+       .o_axis_tx_tuser                (raw_axis_tuser  [k] ),
+       .o_axis_tx_tkeep                (raw_axis_tkeep  [k] )
+     );
+-
++   end
+   end
+ endgenerate
+ 

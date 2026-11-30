@@ -9,8 +9,11 @@ The folder containts the patches for the IP. `make hsb-src` copies the IP to `bu
 | `0003-rx_parser-two-stage-ipv4-checksum.patch` | the IPv4 header checksum in 2 pipeline stages |
 | `0004-eth_pkt-no-arbiter-register-without-vlan.patch` | with `DISABLE_VLAN`, don't need the second register after the transmit arbiter; the arbiter moves only on the port's tready |
 | `0005-sensor_tx-register-output-always-ready.patch` | with `SIF_TX_ALWAYS_READY`, the sensor-TX output is its input registered once instead of the FIFO's output |
+| `0006-packetizer-one-beat-vp-bypass.patch` | with `SIF_RX_VP_BYPASS`, a one-beat sensor packet that finds the bypass virtual port empty goes to an output register instead of its FIFO |
+| `0007-rx_parser-release-frame-sooner.patch` | with no VLAN tag and the IPv4 header in the first beat, the IPv4 checksum is summed as that beat arrives; a frame's metadata is read in the cycle every metadata FIFO holds it |
+| `0008-sensor_tx-one-stage-header-icrc-drop.patch` | when the RoCE header and ICRC fit in one beat, sensor-TX drops both in one registered stage instead of `axis_drop` and `axis_drop_tail` |
 
-`hw/rtl/hsb_cfg/HOLOLINK_def.svh` turns on `DISABLE_VLAN`, `SIF_ON_HIF_CLK` and `SIF_TX_ALWAYS_READY`.
+`hw/rtl/hsb_cfg/HOLOLINK_def.svh` turns on `DISABLE_VLAN`, `SIF_ON_HIF_CLK`, `SIF_TX_ALWAYS_READY` and `SIF_RX_VP_BYPASS`.
 
 To add one, change the IP in a git checkout of the vendored copy, commit, and export the commit:
 
