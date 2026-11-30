@@ -25,9 +25,9 @@ package HOLOLINK_pkg;
 // Used for internal timer calculation
 //-----------------------------------------------------
 
-  // 250 MHz default, overridable by the build script.
+  // 320 MHz default, overridable by the build script.
   `ifndef HIF_CLK_FREQ
-  `define HIF_CLK_FREQ  250000000
+  `define HIF_CLK_FREQ  320000000
   `endif
 
 //-----------------------------------------------------

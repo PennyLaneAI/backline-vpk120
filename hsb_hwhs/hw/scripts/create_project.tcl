@@ -4,7 +4,7 @@
 # create_project.tcl - create the backline-hsb Vivado project (Vivado 2024.2).
 #
 #   vivado -mode batch -source hw/scripts/create_project.tcl -tclargs \
-#       -amd build/amd/hw -out build/vivado [-hif_mhz 250] [-hsb build/hsb/nv_hsb_ip]
+#       -amd build/amd/hw -out build/vivado [-hif_mhz 320] [-hsb build/hsb/nv_hsb_ip]
 #
 #   -amd      AMD's hw files, from scripts/unpack-amd.sh (build/amd/hw)
 #   -out      where the project goes (build/vivado/backline_hsb/backline_hsb.xpr)
@@ -14,7 +14,7 @@
 set repo    [file normalize [file join [file dirname [info script]] .. ..]]
 set amd_hw  [file join $repo build amd hw]
 set out_dir [file join $repo build vivado]
-set hif_mhz 250.0
+set hif_mhz 320.0
 set hsb_dir [file join $repo third_party hsb nv_hsb_ip]
 
 for {set i 0} {$i < $::argc} {incr i} {
@@ -118,7 +118,7 @@ set_property used_in_synthesis 0      [get_files backline_hsb.xdc]
 set_property used_in_implementation 0 [get_files hsb_ram_style.xdc]
 set_property target_constrs_file [get_files backline_hsb.xdc] $con
 
-# Explore directives and post-route phys_opt, to close timing at 250 MHz (~2x run time)
+# Explore directives and post-route phys_opt, to close timing at 320 MHz (~2x run time)
 set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
 # Fan-out replication and retiming on the 644.53 MHz MAC-side logic
 set_property STEPS.PHYS_OPT_DESIGN.ARGS.DIRECTIVE AggressiveExplore [get_runs impl_1]

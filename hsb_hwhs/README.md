@@ -54,7 +54,7 @@ shasum -a 256 -c ../MANIFEST.sha256
 Everything VPK120-specific lives outside that directory:
 
 - `hw/rtl/hsb_cfg/HOLOLINK_def.svh` is the build configuration. It sets two host ports, one sensor
-  RX/TX pair and a 250 MHz hif clock; the rest is NVIDIA's RFSoC configuration.
+  RX/TX pair and a 320 MHz hif clock; the rest is NVIDIA's RFSoC configuration.
 - `hw/rtl/top/backline_hsb_top.sv` is the board top that instantiates HSB.
 
 ### Folder Layout
@@ -177,7 +177,7 @@ Other build options:
   `vivado -mode batch -source hw/scripts/build.tcl -tclargs -xpr build/vivado/backline_hsb/backline_hsb.xpr`.
   The marker does not change in that case.
 - `make project` only creates the Vivado project, e.g. to open it in the GUI.
-- `HIF_MHZ=<n>` (default 250) sets HSB's host/sensor clock and hwhs's clock together. `build.tcl`
+- `HIF_MHZ=<n>` (default 320) sets HSB's host/sensor clock and hwhs's clock together. `build.tcl`
   prints a critical warning when timing is not met; lowering `HIF_MHZ` is the first thing to try.
 - `make apps CC=<aarch64 cc>` builds `hsbctl` and `mrmac-up` outside PetaLinux. The image build
   compiles the same sources through the `hwhs-tools` recipe.
