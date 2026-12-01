@@ -358,7 +358,7 @@ module hwhs_regs #(
                 s_axi_arready <= 1'b0;
             end
 
-            rd_q <= s_axi_arvalid && s_axi_arready;;
+            rd_q <= s_axi_arvalid && s_axi_arready;
             if (rd_q) begin
                 s_axi_rvalid <= 1'b1;
                 s_axi_rresp  <= 2'b00;
