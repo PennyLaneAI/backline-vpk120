@@ -8,9 +8,19 @@ register, so it only adds a cycle to every packet sent. This patch drops it
 when VLAN is disabled.
 ---
 diff --color -ruN s2/eth_pkt/eth_pkt.sv s3/eth_pkt/eth_pkt.sv
---- s2/eth_pkt/eth_pkt.sv	2026-11-18 21:44:36
-+++ s3/eth_pkt/eth_pkt.sv	2026-11-18 21:45:49
-@@ -215,18 +215,26 @@
+--- s2/eth_pkt/eth_pkt.sv	2026-12-01 18:23:40
++++ s3/eth_pkt/eth_pkt.sv	2026-12-01 18:23:40
+@@ -197,7 +197,8 @@
+ end
+
+
+-assign arb_axis_tready = drop_pkt ? '1 : w_arb_axis_tready;
++// With VLAN_DISABLE the arbiter's register drives the port, so it moves only on the port's tready
++assign arb_axis_tready = (drop_pkt && !VLAN_DISABLE) ? '1 : w_arb_axis_tready;
+
+ always_ff @(posedge i_pclk) begin
+   if (i_prst) begin
+@@ -215,18 +216,26 @@
  logic [W_USER-1:0] reg_axis_tuser;
  logic              reg_axis_tready;
 

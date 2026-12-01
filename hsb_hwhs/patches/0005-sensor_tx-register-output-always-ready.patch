@@ -7,8 +7,8 @@ the reader never deasserts tready, runs on the host clock and takes the host
 data width. With SIF_TX_ALWAYS_READY defined, the output is the input registered once instead.
 ---
 diff --color -ruN s3/sensor_tx/tx_stream_buffer.sv s4/sensor_tx/tx_stream_buffer.sv
---- s3/sensor_tx/tx_stream_buffer.sv	2026-11-18 21:45:30
-+++ s4/sensor_tx/tx_stream_buffer.sv	2026-11-18 21:46:47
+--- s3/sensor_tx/tx_stream_buffer.sv	2026-12-01 18:23:40
++++ s4/sensor_tx/tx_stream_buffer.sv	2026-12-01 18:23:40
 @@ -24,6 +24,9 @@
    parameter   SENSOR_DWIDTH     = 128,
    parameter   FIFO_DEPTH        = 8192,
@@ -37,8 +37,8 @@ diff --color -ruN s3/sensor_tx/tx_stream_buffer.sv s4/sensor_tx/tx_stream_buffer
 +  logic                       r_tvalid, r_tlast, r_tuser;
 +  logic [HOST_DWIDTH-1:0]     r_tdata;
 +  logic [HOST_KEEP_WIDTH-1:0] r_tkeep;
-+  always_ff @(posedge i_hif_clk) begin
-+    if (i_hif_rst) r_tvalid <= 1'b0;
++  always_ff @(posedge i_sif_clk) begin
++    if (i_sif_rst) r_tvalid <= 1'b0;
 +    else           r_tvalid <= i_axis_tvalid;
 +    r_tlast <= i_axis_tlast;
 +    r_tuser <= i_axis_tuser;
@@ -77,8 +77,8 @@ diff --color -ruN s3/sensor_tx/tx_stream_buffer.sv s4/sensor_tx/tx_stream_buffer
    .o_buffer_afull             ( /*NC*/                ),
    .o_buffer_aempty            ( /*NC*/                ),
 diff --color -ruN s3/top/HOLOLINK_top.sv s4/top/HOLOLINK_top.sv
---- s3/top/HOLOLINK_top.sv	2026-11-18 21:45:30
-+++ s4/top/HOLOLINK_top.sv	2026-11-18 21:47:05
+--- s3/top/HOLOLINK_top.sv	2026-12-01 18:23:40
++++ s4/top/HOLOLINK_top.sv	2026-12-01 18:23:40
 @@ -184,6 +184,12 @@
    localparam SIF_SINGLE_CLOCK = 0;
  `endif
@@ -92,7 +92,7 @@ diff --color -ruN s3/top/HOLOLINK_top.sv s4/top/HOLOLINK_top.sv
  //------------------------------------------------------------------------------------------------//
  // Reset Generator
  //------------------------------------------------------------------------------------------------//
-@@ -1699,6 +1705,7 @@
+@@ -1700,6 +1706,7 @@
            .SENSOR_DWIDTH          ( SIF_TX_WIDTH[i]                                                  ),
            .FIFO_DEPTH             ( SIF_TX_BUF_SIZE                     [i]                          ),
            .SINGLE_CLOCK           ( SIF_SINGLE_CLOCK                                                 ),
