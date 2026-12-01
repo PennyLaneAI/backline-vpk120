@@ -333,9 +333,13 @@ module hwhs_regs #(
     end
 
     // ------------------------------------------------------
-    // Read channel
+    // Read channel. The ECB RAM word and the register word are registered before one is picked,
+    // so a read takes one clock more.
     // ------------------------------------------------------
     reg [11:0] araddr_q;
+    reg        rd_q;        // rd_ecb_d and rd_reg_d hold this read's words
+    reg        rd_ecb_q;    // the read is in the ECB receive page
+    reg [31:0] rd_ecb_d, rd_reg_d;
     assign ecb_rx_raddr = araddr_q[7:2];
 
     always @(posedge clk) begin
@@ -345,81 +349,87 @@ module hwhs_regs #(
             s_axi_rresp   <= 2'b00;
             s_axi_rdata   <= 32'd0;
             araddr_q      <= 12'd0;
+            rd_q          <= 1'b0;
         end else begin
-            if (s_axi_arvalid && !s_axi_arready && !s_axi_rvalid) begin
+            if (s_axi_arvalid && !s_axi_arready && !rd_q && !s_axi_rvalid) begin
                 s_axi_arready <= 1'b1;
                 araddr_q      <= s_axi_araddr[11:0];
             end else begin
                 s_axi_arready <= 1'b0;
             end
 
-            if (s_axi_arready) begin
+            rd_q <= s_axi_arvalid && s_axi_arready;
+            if (rd_q) begin
                 s_axi_rvalid <= 1'b1;
                 s_axi_rresp  <= 2'b00;
-                if (araddr_q[11:8] == PAGE_ECB_RX) begin
-                    s_axi_rdata <= ecb_rx_rdata;
-                end else begin
-                    case ({araddr_q[11:2], 2'b00})
-                        REG_CTRL:        s_axi_rdata <= {29'd0, soft_reset, abort, 1'b0};
-                        REG_STATUS:
-                        s_axi_rdata <= {
-                            sts_done_cnt[7:0], // [31:24]
-                            5'd0,
-                            ecb_rx_valid,    // [18]
-                            demo_run,        // [17]
-                            hsb_status[0],   // [16] HSB init_done
-                            7'd0,
-                            1'b0,            // [8] axi_err: no AXI master in hwhs-hsb
-                            sts_timeout,     // [7]
-                            sts_reply_seen,  // [6]
-                            sts_done,        // [5]
-                            sts_busy,        // [4]
-                            sts_state        // [3:0]
-                        };
-                        REG_RING_IDX:    s_axi_rdata <= {{(32 - SLOT_AW) {1'b0}}, sts_ring_idx};
-                        REG_NEXT_SEQ:    s_axi_rdata <= sts_next_seq;
-                        REG_RING_LEN:    s_axi_rdata <= {{(31 - SLOT_AW) {1'b0}}, ring_len};
-                        REG_FLAGS:       s_axi_rdata <= {31'd0, seq_stamp};
-                        REG_LAST_SEQ:    s_axi_rdata <= sts_last_seq;
-                        REG_DONE_CNT:    s_axi_rdata <= sts_done_cnt;
-                        REG_REPLY_TO:    s_axi_rdata <= reply_to;
-                        REG_ROUND_CNT:   s_axi_rdata <= sts_round_cnt;
-                        REG_RTT_LO:      s_axi_rdata <= sts_rtt[31:0];
-                        REG_RTT_HI:      s_axi_rdata <= sts_rtt[63:32];
-                        REG_CLK_HZ:      s_axi_rdata <= CLK_HZ;
-                        REG_STALE_CNT:   s_axi_rdata <= sts_stale_cnt;
-                        REG_TIMEOUT_CNT: s_axi_rdata <= sts_timeout_cnt;
-                        REG_TX_CNT:      s_axi_rdata <= sts_tx_cnt;
-                        REG_RX_CNT:      s_axi_rdata <= sts_rx_cnt;
-                        REG_HSB_STATUS:  s_axi_rdata <= hsb_status;
-                        REG_SEQ_OFF:     s_axi_rdata <= seq_off;
-                        REG_LAST_RD:     s_axi_rdata <= sts_last_rd;
-                        REG_BUILD_ID:    s_axi_rdata <= BUILD_ID;
-                        REG_ECB_STATUS:
-                        s_axi_rdata <= {7'd0, ecb_rx_len, 13'd0, ecb_rx_trunc, ecb_rx_valid, ecb_tx_busy};
-                        REG_ECB_TX_LEN:  s_axi_rdata <= {23'd0, ecb_tx_len};
-                        REG_ECB_PORT:    s_axi_rdata <= {16'd0, ecb_port};
-                        REG_ECB_RX_CNT:  s_axi_rdata <= ecb_rx_cnt;
-                        REG_ECB_DROP:    s_axi_rdata <= ecb_drop_cnt;
-                        REG_ECB_OVF:     s_axi_rdata <= ecb_ovf_cnt;
-                        REG_DEMO_CTRL:   s_axi_rdata <= {30'd0, reset_demo, demo_run};
-                        REG_FREQ_LO:     s_axi_rdata <= freq_num[31:0];
-                        REG_FREQ_HI:     s_axi_rdata <= freq_num[63:32];
-                        REG_DEMO_STS:    s_axi_rdata <= {31'd0, demo_done};
-                        REG_CMD_CNT:     s_axi_rdata <= syn_sum;
-                        REG_STS1:        s_axi_rdata <= demo_err;
-                        REG_SYN_DEPTH:   s_axi_rdata <= syn_depth;
-                        REG_FREQ_SPAN:   s_axi_rdata <= freq_span;
-                        REG_LFSR_SEED:   s_axi_rdata <= lfsr_seed;
-                        REG_TRACE_CTRL:  s_axi_rdata <= {31'd0, trace_clear};
-                        REG_TRACE_CNT:   s_axi_rdata <= trace_cnt;
-                        REG_TRACE_STS:   s_axi_rdata <= {30'd0, trace_sat, trace_full};
-                        default:         s_axi_rdata <= 32'd0;
-                    endcase
-                end
+                s_axi_rdata  <= rd_ecb_q ? rd_ecb_d : rd_reg_d;
             end else if (s_axi_rvalid && s_axi_rready) begin
                 s_axi_rvalid <= 1'b0;
             end
+        end
+    end
+
+    always @(posedge clk) begin
+        if (s_axi_arready) begin
+            rd_ecb_q <= (araddr_q[11:8] == PAGE_ECB_RX);
+            rd_ecb_d <= ecb_rx_rdata;
+            case ({araddr_q[11:2], 2'b00})
+                REG_CTRL:        rd_reg_d <= {29'd0, soft_reset, abort, 1'b0};
+                REG_STATUS:
+                rd_reg_d <= {
+                    sts_done_cnt[7:0], // [31:24]
+                    5'd0,
+                    ecb_rx_valid,    // [18]
+                    demo_run,        // [17]
+                    hsb_status[0],   // [16] HSB init_done
+                    7'd0,
+                    1'b0,            // [8] axi_err: no AXI master in hwhs-hsb
+                    sts_timeout,     // [7]
+                    sts_reply_seen,  // [6]
+                    sts_done,        // [5]
+                    sts_busy,        // [4]
+                    sts_state        // [3:0]
+                };
+                REG_RING_IDX:    rd_reg_d <= {{(32 - SLOT_AW) {1'b0}}, sts_ring_idx};
+                REG_NEXT_SEQ:    rd_reg_d <= sts_next_seq;
+                REG_RING_LEN:    rd_reg_d <= {{(31 - SLOT_AW) {1'b0}}, ring_len};
+                REG_FLAGS:       rd_reg_d <= {31'd0, seq_stamp};
+                REG_LAST_SEQ:    rd_reg_d <= sts_last_seq;
+                REG_DONE_CNT:    rd_reg_d <= sts_done_cnt;
+                REG_REPLY_TO:    rd_reg_d <= reply_to;
+                REG_ROUND_CNT:   rd_reg_d <= sts_round_cnt;
+                REG_RTT_LO:      rd_reg_d <= sts_rtt[31:0];
+                REG_RTT_HI:      rd_reg_d <= sts_rtt[63:32];
+                REG_CLK_HZ:      rd_reg_d <= CLK_HZ;
+                REG_STALE_CNT:   rd_reg_d <= sts_stale_cnt;
+                REG_TIMEOUT_CNT: rd_reg_d <= sts_timeout_cnt;
+                REG_TX_CNT:      rd_reg_d <= sts_tx_cnt;
+                REG_RX_CNT:      rd_reg_d <= sts_rx_cnt;
+                REG_HSB_STATUS:  rd_reg_d <= hsb_status;
+                REG_SEQ_OFF:     rd_reg_d <= seq_off;
+                REG_LAST_RD:     rd_reg_d <= sts_last_rd;
+                REG_BUILD_ID:    rd_reg_d <= BUILD_ID;
+                REG_ECB_STATUS:
+                rd_reg_d <= {7'd0, ecb_rx_len, 13'd0, ecb_rx_trunc, ecb_rx_valid, ecb_tx_busy};
+                REG_ECB_TX_LEN:  rd_reg_d <= {23'd0, ecb_tx_len};
+                REG_ECB_PORT:    rd_reg_d <= {16'd0, ecb_port};
+                REG_ECB_RX_CNT:  rd_reg_d <= ecb_rx_cnt;
+                REG_ECB_DROP:    rd_reg_d <= ecb_drop_cnt;
+                REG_ECB_OVF:     rd_reg_d <= ecb_ovf_cnt;
+                REG_DEMO_CTRL:   rd_reg_d <= {30'd0, reset_demo, demo_run};
+                REG_FREQ_LO:     rd_reg_d <= freq_num[31:0];
+                REG_FREQ_HI:     rd_reg_d <= freq_num[63:32];
+                REG_DEMO_STS:    rd_reg_d <= {31'd0, demo_done};
+                REG_CMD_CNT:     rd_reg_d <= syn_sum;
+                REG_STS1:        rd_reg_d <= demo_err;
+                REG_SYN_DEPTH:   rd_reg_d <= syn_depth;
+                REG_FREQ_SPAN:   rd_reg_d <= freq_span;
+                REG_LFSR_SEED:   rd_reg_d <= lfsr_seed;
+                REG_TRACE_CTRL:  rd_reg_d <= {31'd0, trace_clear};
+                REG_TRACE_CNT:   rd_reg_d <= trace_cnt;
+                REG_TRACE_STS:   rd_reg_d <= {30'd0, trace_sat, trace_full};
+                default:         rd_reg_d <= 32'd0;
+            endcase
         end
     end
 
