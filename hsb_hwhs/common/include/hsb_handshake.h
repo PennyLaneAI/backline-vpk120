@@ -30,6 +30,10 @@
 #define HSB_HS_VERSION  1u
 #define HSB_HS_PORT     7760
 
+/* hsb_hs_host.frame: the coprocessor's frame layout, numbered as Catalyst's frame::Mode */
+#define HSB_HS_FRAME_BL16 0u
+#define HSB_HS_FRAME_CUQR 2u
+
 /* coprocessor -> controller */
 struct hsb_hs_host {
     uint32_t magic;          /* HSB_HS_MAGIC */
@@ -42,7 +46,7 @@ struct hsb_hs_host {
     uint32_t ip;             /* host RoCE IPv4, host byte order         -> DP_HOST_IP */
     uint8_t  mac[6];         /* host RoCE MAC                           -> DP_HOST_MAC_* */
     uint16_t imm;            /* 1: WRITE_WITH_IMM, 0: plain WRITE */
-    uint32_t reserved;
+    uint32_t frame;          /* HSB_HS_FRAME_BL16 or HSB_HS_FRAME_CUQR */
 };
 _Static_assert(sizeof(struct hsb_hs_host) == 48, "hsb_hs_host layout");
 
