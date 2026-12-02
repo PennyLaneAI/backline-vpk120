@@ -54,8 +54,8 @@ diff -ruN a/sensor_tx/sensor_tx_pkt_proc.sv b/sensor_tx/sensor_tx_pkt_proc.sv
 +
 +    always_ff @(posedge host_clk) begin
 +      if (pad) begin
-+        o_data <= {'0, prev[HDR_BYTES*8+:FIRST_BYTES*8]};
-+        o_keep <= {'0, pad_keep};
++        o_data <= AXI_DWIDTH'(prev[HDR_BYTES*8+:FIRST_BYTES*8]);
++        o_keep <= KEEP_WIDTH'(pad_keep);
 +        o_last <= '1;
 +        o_user <= prev_user;
 +      end
