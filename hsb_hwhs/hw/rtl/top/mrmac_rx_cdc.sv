@@ -29,14 +29,20 @@ module mrmac_rx_cdc (
 );
     localparam int AW = 4;           // 16 words
 
-    // Each side resets when either does: assertion is immediate, release is synchronous.
-    wire m_rst_s, s_rst_m;
+    // Each side resets when either does: assertion is immediate, release is synchronous. The read
+    // side leaves reset 6 of its clocks after the write side, once the write side's word count of 0
+    // has crossed, so it never sees a count from before the reset.
+    wire  m_rst_s, s_rst_m;
+    wire  s_any = s_rst || m_rst_s;
+    logic srst, mrst;
     xpm_cdc_async_rst #(.DEST_SYNC_FF(4), .RST_ACTIVE_HIGH(1)) u_m2s (
         .src_arst(m_rst), .dest_clk(s_clk), .dest_arst(m_rst_s));
-    xpm_cdc_async_rst #(.DEST_SYNC_FF(4), .RST_ACTIVE_HIGH(1)) u_s2m (
-        .src_arst(s_rst), .dest_clk(m_clk), .dest_arst(s_rst_m));
-    wire srst = s_rst || m_rst_s;
-    wire mrst = m_rst || s_rst_m;
+    xpm_cdc_async_rst #(.DEST_SYNC_FF(6), .RST_ACTIVE_HIGH(1)) u_s2m (
+        .src_arst(s_any || srst), .dest_clk(m_clk), .dest_arst(s_rst_m));
+
+    // Both resets registered on their own clock
+    always_ff @(posedge s_clk) srst <= s_any;
+    always_ff @(posedge m_clk) mrst <= m_rst || s_rst_m;
 
     //------------------------------------------------------------------------------------------//
     // Write side: MRMAC's outputs registered first, then the low beat of a word into lo, the
