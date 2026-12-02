@@ -116,19 +116,16 @@ module mrmac_tx_cdc #(
     wire [AW:0] rp1_n = rp1 + (AW + 1)'(step);
 
     always_ff @(posedge m_clk) begin
-        c0 <= fc_m != fs;
-        c1 <= fc_m != fs1;
-        c2 <= fc_m != fs2;
-        lo_end <= step ? lo_rd1 : lo_rd;
-    end
-
-    always_ff @(posedge m_clk) begin
         if (mrst) begin
             rp       <= '0;
             rp1      <= (AW + 1)'(1);
             fs       <= '0;
             fs1      <= (AW + 1)'(1);
             fs2      <= (AW + 1)'(2);
+            c0       <= 1'b0;
+            c1       <= 1'b0;
+            c2       <= 1'b0;
+            lo_end   <= 1'b0;
             start_r  <= 1'b0;
             pend     <= 1'b0;
             busy     <= 1'b0;
@@ -138,6 +135,10 @@ module mrmac_tx_cdc #(
         end else begin
             rp  <= rp_n;
             rp1 <= rp1_n;
+            c0  <= fc_m != fs;
+            c1  <= fc_m != fs1;
+            c2  <= fc_m != fs2;
+            lo_end <= step ? lo_rd1 : lo_rd;
             if (start) begin
                 fs  <= fs + 1'b1;
                 fs1 <= fs1 + 1'b1;
