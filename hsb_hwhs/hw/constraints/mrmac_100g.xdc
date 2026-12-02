@@ -14,20 +14,10 @@ create_clock -period 6.400 -name gt_ref_clk_p [get_ports gt_ref_clk_p]
 set mrmac    u_mrmac/u_mrmac/mrmac_0_core_support_i
 set quad     $mrmac/gt_quad_base/inst/quad_inst
 set pl_clk   [get_clocks clk_pl_0]
-set axi_clk  [get_clocks -of_objects [get_pins u_mrmac/u_axi_clk/inst/clock_primitive_inst/MMCME5_inst/CLKOUT0]]
-set tx_clk   [get_clocks -of_objects [get_pins $quad/CH0_TXOUTCLK]]
-set rx_clks  [get_clocks -of_objects [get_pins [list $quad/CH0_RXOUTCLK $quad/CH2_RXOUTCLK]]]
-set usr_clks [get_clocks -of_objects [get_pins [list \
+set gt_clks  [get_clocks -of_objects [get_pins [list $quad/CH0_TXOUTCLK $quad/CH*_RXOUTCLK \
     $mrmac/bufg_gt_2/inst/bufg_gt_usrclk_inst/O   $mrmac/bufg_gt_3/inst/bufg_gt_usrclk_inst/O \
     $mrmac/bufg_gt_3_1/inst/bufg_gt_usrclk_inst/O $mrmac/bufg_gt_3_2/inst/bufg_gt_usrclk_inst/O \
     $mrmac/bufg_gt_3_3/inst/bufg_gt_usrclk_inst/O ]]]
 
-# MRMAC's AXI clock meets pl0 and the transceiver clocks only inside MRMAC.
-set_false_path -from $pl_clk  -to $axi_clk
-set_false_path -from $axi_clk -to $pl_clk
-set_false_path -from $axi_clk -to $tx_clk
-set_false_path -from $tx_clk  -to $axi_clk
-set_false_path -from $rx_clks -to $axi_clk
-
 # pl0 resets and settings into MRMAC inputs on the transceiver clocks.
-set_max_delay 2.800 -from $pl_clk -to $usr_clks
+set_max_delay 2.800 -from $pl_clk -to $gt_clks

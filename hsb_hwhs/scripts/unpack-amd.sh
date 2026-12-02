@@ -22,10 +22,9 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${OUT:-$REPO/build/amd}"
 BASE="reference design VPK120_mrmac_rev_1.3/reference_designs_VPK120_mrmac/designs/2024.2/vpk120m_ernic_ref_design"
 
-# SHA-256 of the files the build reads (rev 1.3)
+# SHA-256 of the file the build reads (rev 1.3)
 EXPECTED_SHA256="\
-6ff1a33c83a62ccd39a615f274b0a80b5c1eec6c1418795da385b004f6cdfd32  hw/vpk120m_ernic_ref_design.tcl
-c52c0b93b48858ad4654b1f91321e7fe5f2cedd25591dbd9ba17f7f07ef3b914  hw/clk_wizard_0.xci"
+6ff1a33c83a62ccd39a615f274b0a80b5c1eec6c1418795da385b004f6cdfd32  hw/vpk120m_ernic_ref_design.tcl"
 
 TMP=""
 cleanup() { if [ -n "$TMP" ]; then rm -rf "$TMP"; fi; }

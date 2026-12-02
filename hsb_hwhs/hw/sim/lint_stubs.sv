@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Xanadu Quantum Technologies Inc.
 //
-// lint_stubs.sv - lint-only stand-ins for the block-design wrappers and the MRMAC clock wizard.
+// lint_stubs.sv - lint-only stand-ins for the block-design wrappers.
 
 (* blackbox *)
 module platform_wrapper (
@@ -422,12 +422,5 @@ module mrmac_0_core_support_wrapper (
   input wire [8:0] ctl_rx_port2_ctl_rx_pause_ack,
   input wire [8:0] ctl_rx_port3_ctl_rx_pause_enable,
   input wire [8:0] ctl_rx_port3_ctl_rx_pause_ack
-);
-endmodule
-
-(* blackbox *)
-module clk_wizard_0 (
-  input wire clk_in1,
-  output wire clk_out1
 );
 endmodule

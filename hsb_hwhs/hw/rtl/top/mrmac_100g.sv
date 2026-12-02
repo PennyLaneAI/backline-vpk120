@@ -72,7 +72,6 @@ module mrmac_100g (
     input  wire         gt_ref_clk_p,
     input  wire         gt_ref_clk_n,
 
-    input  wire         pl_clk,
     input  wire         pl_resetn
 );
     //--------------------------------------------------------------------------------------//
@@ -83,13 +82,6 @@ module mrmac_100g (
     wire tx_clk, tx_clk2;
     wire [3:0] rx_clk, rx_clk2;
     wire [3:0] tx_reset_done, rx_reset_done;
-
-    // MRMAC's AXI clock: unused by port 0 in Low Latency mode, but MRMAC needs one
-    wire axi_clk;
-    clk_wizard_0 u_axi_clk (
-        .clk_in1  ( pl_clk  ),
-        .clk_out1 ( axi_clk )
-    );
 
     assign tx_axis_clk = tx_clk;
     assign rx_axis_clk = rx_clk[0];
@@ -247,8 +239,8 @@ module mrmac_100g (
         .rx_flexif_clk       ( rx_clk2      ),
         .tx_ts_clk           ( {4{tx_clk2}} ),
         .rx_ts_clk           ( rx_clk2      ),
-        .tx_axi_clk          ( {4{axi_clk}} ),
-        .rx_axi_clk          ( {4{axi_clk}} ),
+        .tx_axi_clk          ( {4{tx_clk}}  ),   // Low Latency mode: the AXI clocks are the core clocks
+        .rx_axi_clk          ( rx_clk       ),
         .tx_core_reset       ( ~tx_reset_done ),
         .tx_serdes_reset     ( ~tx_reset_done ),
         .rx_core_reset       ( ~rx_reset_done ),

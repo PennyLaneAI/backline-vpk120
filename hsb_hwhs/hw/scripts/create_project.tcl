@@ -33,10 +33,8 @@ set part      xcvp1202-vsva2785-2MP-e-S
 set hif_hz    [expr {round($hif_mhz * 1000000.0)}]
 set build_id  [scan [clock format [clock seconds] -format %y%m%d%H] %x]
 
-foreach f [list vpk120m_ernic_ref_design.tcl clk_wizard_0.xci] {
-    if {![file exists [file join $amd_hw $f]]} {
-        error "missing AMD reference design file $amd_hw/$f (run scripts/unpack-amd.sh)"
-    }
+if {![file exists [file join $amd_hw vpk120m_ernic_ref_design.tcl]]} {
+    error "missing AMD reference design file $amd_hw/vpk120m_ernic_ref_design.tcl (run scripts/unpack-amd.sh)"
 }
 
 puts "INFO: repo=$repo amd=$amd_hw out=$out_dir hif=${hif_mhz} MHz build_id=[format 0x%08x $build_id]"
@@ -61,12 +59,6 @@ set src [get_filesets sources_1]
 #################################################
 # Sources
 #################################################
-# Clock wizard for MRMAC's AXI clock
-import_files -fileset $src [list [file join $amd_hw clk_wizard_0.xci]]
-set_property generate_files_for_reference 0 [get_files clk_wizard_0.xci]
-set_property registered_with_manager 1 [get_files clk_wizard_0.xci]
-set_property synth_checkpoint_mode Singular [get_files clk_wizard_0.xci]
-
 # HSB
 set hsb_rtl [lsort [glob [file join $hsb_dir * *.sv]]]
 set hsb_pkg [lsearch -all -inline $hsb_rtl *pkg.sv]
