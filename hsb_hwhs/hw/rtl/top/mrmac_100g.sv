@@ -272,8 +272,9 @@ module mrmac_100g (
         .rx_axi_clk          ( {4{axi_clk}} ),
         .tx_core_reset       ( ~tx_reset_done ),
         .tx_serdes_reset     ( ~tx_reset_done ),
-        .rx_core_reset       ( ~rx_reset_done ),
-        .rx_serdes_reset     ( ~rx_reset_done ),
+        // Receive leaves reset when all four lanes are done
+        .rx_core_reset       ( {4{!(&rx_reset_done)}} ),
+        .rx_serdes_reset     ( {4{!(&rx_reset_done)}} ),
         .rx_flexif_reset     ( {4{!pl_resetn}} ),
         .pm_tick             ( 4'd0 ),
 
