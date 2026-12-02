@@ -201,7 +201,7 @@ diff --color -ruN a/top/HOLOLINK_top.sv b/top/HOLOLINK_top.sv
  `ifdef SIF_TX_ALWAYS_READY
    localparam SIF_TX_NO_BACKPRESSURE = 1;  // sensor-TX sinks never deassert tready: no output FIFO
  `else
-@@ -1504,6 +1510,7 @@
+@@ -1505,6 +1511,7 @@
            .PACKETIZER_ENABLE( SIF_RX_PACKETIZER_EN[i] ),
            .PATTERN_MASK     ( PACK_PATTERN_MASK        ),
            .SINGLE_CLOCK     ( SIF_SINGLE_CLOCK        ),
