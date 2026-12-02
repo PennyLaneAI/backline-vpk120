@@ -16,7 +16,7 @@ set quad     $mrmac/gt_quad_base/inst/quad_inst
 
 # mrmac_tx_cdc's RAM, written on hif_clk: a word is used two transmit clocks or more after the
 # frame count that covers it reaches the transmit clock.
-set_max_delay -datapath_only 3.100 -from [get_cells -hier -filter {NAME =~ *u_mrmac_tx_cdc/*mem_reg* && REF_NAME =~ RAM?32}] \
+set_max_delay -datapath_only 3.100 -from [get_cells -hier -filter {NAME =~ *u_mrmac_tx_cdc/*mem_reg* && REF_NAME =~ RAM*}] \
     -to [get_cells -hier -filter {NAME =~ *u_mrmac_tx_cdc/* && IS_SEQUENTIAL}]
 
 # Our logic on lane 0's transmit clock has almost nothing between registers, so its timing is
