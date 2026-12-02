@@ -12,12 +12,6 @@ set_property IOSTANDARD LVCMOS15 [get_ports qsfpdd2_lpmodes_ls]
 create_clock -period 6.400 -name gt_ref_clk_p [get_ports gt_ref_clk_p]
 
 set mrmac    u_mrmac/u_mrmac/mrmac_0_core_support_i
-set quad     $mrmac/gt_quad_base/inst/quad_inst
-set pl_clk   [get_clocks clk_pl_0]
-set gt_clks  [get_clocks -of_objects [get_pins [list $quad/CH0_TXOUTCLK $quad/CH*_RXOUTCLK]]]
-
-# pl0 resets and settings into the transceivers, whose user clocks are the 644.53 MHz clocks.
-set_max_delay 2.800 -from $pl_clk -to $gt_clks
 
 # MRMAC allows at most 1 ns of skew between its receive lane clocks. Lane 0's clock also drives
 # our receive logic; keep those loads in the two clock regions the other lane clocks reach.
