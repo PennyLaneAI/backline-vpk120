@@ -3,11 +3,12 @@
 //
 // mrmac_tx_fifo.sv - FIFO in front of MRMAC's transmit side that sends a frame only after all of
 // it has arrived. MRMAC cannot pause in the middle of a frame, so a frame must not start going out
-// while its last beat is still on the way. A frame can be at most DEPTH - 4 beats.
+// while its last beat is still on the way. A frame can be at most DEPTH - 3 beats.
 //
 // The unusual parts are there to meet 644 MHz timing: every choice is made from values saved on
 // the previous clock. So the input is stored one clock late, a new frame starts at least one clock
-// after the previous one ends, and the input stops 3 entries before the FIFO is full.
+// after the previous one ends, and the input stops once the RAM holds DEPTH - 3 beats, which
+// leaves room for the two beats already on the way.
 
 `timescale 1ps/1ps
 `default_nettype none
