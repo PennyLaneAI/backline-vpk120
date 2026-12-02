@@ -268,6 +268,7 @@ module backline_hsb_top
     .gt_reset_all_in                  ( gt_reset_all_in         ),
     .gt_ref_clk_p                     ( gt_ref_clk_p            ),
     .gt_ref_clk_n                     ( gt_ref_clk_n            ),
+    .pl_clk                           ( pl_clk                  ),
     .pl_resetn                        ( pl_resetn               )
   );
 

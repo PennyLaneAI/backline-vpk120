@@ -72,6 +72,7 @@ module mrmac_100g (
     input  wire         gt_ref_clk_p,
     input  wire         gt_ref_clk_n,
 
+    input  wire         pl_clk,
     input  wire         pl_resetn
 );
     //--------------------------------------------------------------------------------------//
@@ -82,6 +83,37 @@ module mrmac_100g (
     wire tx_clk, tx_clk2;
     wire [3:0] rx_clk, rx_clk2;
     wire [3:0] tx_reset_done, rx_reset_done;
+
+    // MRMAC's AXI clock pins take 322-420 MHz in Low Latency mode: 390.625 MHz from pl0
+    wire axi_clk_fb, axi_clk_mmcm, axi_clk;
+    MMCME5 #(
+        .CLKIN1_PERIOD  ( 5.000 ),
+        .DIVCLK_DIVIDE  ( 8     ),
+        .CLKFBOUT_MULT  ( 125   ),   // VCO 3125 MHz
+        .CLKOUT0_DIVIDE ( 8     )
+    ) u_axi_mmcm (
+        .CLKIN1        ( pl_clk       ),
+        .CLKIN2        ( 1'b0         ),
+        .CLKINSEL      ( 1'b1         ),
+        .CLKFBIN       ( axi_clk_fb   ),
+        .CLKFBOUT      ( axi_clk_fb   ),
+        .CLKOUT0       ( axi_clk_mmcm ),
+        .RST           ( 1'b0         ),
+        .PWRDWN        ( 1'b0         ),
+        .DCLK          ( 1'b0         ),
+        .DADDR         ( 7'd0         ),
+        .DEN           ( 1'b0         ),
+        .DI            ( 16'd0        ),
+        .DWE           ( 1'b0         ),
+        .PSCLK         ( 1'b0         ),
+        .PSEN          ( 1'b0         ),
+        .PSINCDEC      ( 1'b0         ),
+        .CLKIN1_DESKEW ( 1'b0         ),
+        .CLKIN2_DESKEW ( 1'b0         ),
+        .CLKFB1_DESKEW ( 1'b0         ),
+        .CLKFB2_DESKEW ( 1'b0         )
+    );
+    BUFG u_axi_bufg (.I ( axi_clk_mmcm ), .O ( axi_clk ));
 
     assign tx_axis_clk = tx_clk;
     assign rx_axis_clk = rx_clk[0];
@@ -239,8 +271,8 @@ module mrmac_100g (
         .rx_flexif_clk       ( rx_clk2      ),
         .tx_ts_clk           ( {4{tx_clk2}} ),
         .rx_ts_clk           ( rx_clk2      ),
-        .tx_axi_clk          ( {4{tx_clk}}  ),   // Low Latency mode: the AXI clocks are the core clocks
-        .rx_axi_clk          ( rx_clk       ),
+        .tx_axi_clk          ( {4{axi_clk}} ),
+        .rx_axi_clk          ( {4{axi_clk}} ),
         .tx_core_reset       ( ~tx_reset_done ),
         .tx_serdes_reset     ( ~tx_reset_done ),
         .rx_core_reset       ( ~rx_reset_done ),

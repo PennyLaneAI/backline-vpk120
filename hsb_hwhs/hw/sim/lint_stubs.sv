@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Xanadu Quantum Technologies Inc.
 //
-// lint_stubs.sv - lint-only stand-ins for the block-design wrappers.
+// lint_stubs.sv - lint-only stand-ins for the block-design wrappers and the clock primitives.
 
 (* blackbox *)
 module platform_wrapper (
@@ -422,5 +422,28 @@ module mrmac_0_core_support_wrapper (
   input wire [8:0] ctl_rx_port2_ctl_rx_pause_ack,
   input wire [8:0] ctl_rx_port3_ctl_rx_pause_enable,
   input wire [8:0] ctl_rx_port3_ctl_rx_pause_ack
+);
+endmodule
+
+(* blackbox *)
+module MMCME5 #(
+  parameter real    CLKIN1_PERIOD  = 0.0,
+  parameter integer DIVCLK_DIVIDE  = 1,
+  parameter integer CLKFBOUT_MULT  = 42,
+  parameter integer CLKOUT0_DIVIDE = 2
+) (
+  input  wire        CLKIN1, CLKIN2, CLKINSEL, CLKFBIN, RST, PWRDWN,
+  input  wire        DCLK, DEN, DWE, PSCLK, PSEN, PSINCDEC,
+  input  wire        CLKIN1_DESKEW, CLKIN2_DESKEW, CLKFB1_DESKEW, CLKFB2_DESKEW,
+  input  wire [6:0]  DADDR,
+  input  wire [15:0] DI,
+  output wire        CLKFBOUT, CLKOUT0
+);
+endmodule
+
+(* blackbox *)
+module BUFG (
+  input  wire I,
+  output wire O
 );
 endmodule
