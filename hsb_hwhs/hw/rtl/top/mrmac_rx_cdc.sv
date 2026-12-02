@@ -5,7 +5,7 @@
 // HSB's 64-byte words on HSB's clock. Two beats make a word; a frame's last beat ends its word.
 // Words go into a 16-word RAM; the word count crosses in Gray code, and the read side sends one
 // word per clock while any is waiting. HSB never pauses its receive side once it is up, and
-// MRMAC's rate (100G) is below one word per HSB clock, so there is no backpressure.
+// MRMAC's rate (100G) is below one word per HSB clock @ 320MHz, so there is no backpressure.
 
 `timescale 1ps/1ps
 `default_nettype none
