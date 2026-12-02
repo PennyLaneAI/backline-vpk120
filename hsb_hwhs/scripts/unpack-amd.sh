@@ -25,9 +25,7 @@ BASE="reference design VPK120_mrmac_rev_1.3/reference_designs_VPK120_mrmac/desig
 # SHA-256 of the files the build reads (rev 1.3)
 EXPECTED_SHA256="\
 6ff1a33c83a62ccd39a615f274b0a80b5c1eec6c1418795da385b004f6cdfd32  hw/vpk120m_ernic_ref_design.tcl
-c52c0b93b48858ad4654b1f91321e7fe5f2cedd25591dbd9ba17f7f07ef3b914  hw/clk_wizard_0.xci
-605b6841123b8b877861bdc8c447080834e469d12e6b8d66ee7b985fa6f3fe73  hw/v350_ddr4_single_lp0.xdc
-8f0fdc4171ef3bdbe93117a7e5c347edf6e1456c1653c4aeef69fdb0ea482b80  hw/default.xdc"
+c52c0b93b48858ad4654b1f91321e7fe5f2cedd25591dbd9ba17f7f07ef3b914  hw/clk_wizard_0.xci"
 
 TMP=""
 cleanup() { if [ -n "$TMP" ]; then rm -rf "$TMP"; fi; }

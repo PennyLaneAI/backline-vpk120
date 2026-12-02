@@ -33,7 +33,7 @@ set part      xcvp1202-vsva2785-2MP-e-S
 set hif_hz    [expr {round($hif_mhz * 1000000.0)}]
 set build_id  [scan [clock format [clock seconds] -format %y%m%d%H] %x]
 
-foreach f [list vpk120m_ernic_ref_design.tcl clk_wizard_0.xci default.xdc] {
+foreach f [list vpk120m_ernic_ref_design.tcl clk_wizard_0.xci] {
     if {![file exists [file join $amd_hw $f]]} {
         error "missing AMD reference design file $amd_hw/$f (run scripts/unpack-amd.sh)"
     }
@@ -117,8 +117,6 @@ update_compile_order -fileset $src
 # Constraints
 #################################################
 set con [get_filesets constrs_1]
-import_files -fileset $con [list [file join $amd_hw default.xdc]]
-
 add_files -fileset $con [list \
     [file join $repo hw constraints mrmac_100g.xdc] \
     [file join $repo hw constraints backline_hsb.xdc] \
