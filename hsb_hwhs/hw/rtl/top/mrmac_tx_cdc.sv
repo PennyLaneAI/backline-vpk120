@@ -40,16 +40,19 @@ module mrmac_tx_cdc #(
     localparam int SW    = 28;                 // bits per slice: two 14-bit LUTRAMs per half word
     localparam int SL    = (BW + SW - 1) / SW; // slices
 
-    // Each side resets when either does: assertion is immediate, release is synchronous.
-    wire m_rst_s, s_rst_m;
+    // Each side resets when either does: assertion is immediate, release is synchronous. The read
+    // side leaves reset 6 of its clocks after the write side, once the write side's frame count of
+    // 0 has crossed, so it never sees a count from before the reset.
+    wire  m_rst_s, s_rst_m;
+    wire  s_any = s_rst || m_rst_s;
+    logic srst, mrst;
     xpm_cdc_async_rst #(.DEST_SYNC_FF(4), .RST_ACTIVE_HIGH(1)) u_m2s (
         .src_arst(m_rst), .dest_clk(s_clk), .dest_arst(m_rst_s));
-    xpm_cdc_async_rst #(.DEST_SYNC_FF(4), .RST_ACTIVE_HIGH(1)) u_s2m (
-        .src_arst(s_rst), .dest_clk(m_clk), .dest_arst(s_rst_m));
-    wire srst = s_rst || m_rst_s;
+    xpm_cdc_async_rst #(.DEST_SYNC_FF(6), .RST_ACTIVE_HIGH(1)) u_s2m (
+        .src_arst(s_any || srst), .dest_clk(m_clk), .dest_arst(s_rst_m));
 
-    // The read side's reset, registered here and in every slice
-    logic mrst;
+    // Both resets registered on their own clock; the read side's also in every slice
+    always_ff @(posedge s_clk) srst <= s_any;
     always_ff @(posedge m_clk) mrst <= m_rst || s_rst_m;
 
     //------------------------------------------------------------------------------------------//

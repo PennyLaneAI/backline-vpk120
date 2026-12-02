@@ -5,7 +5,8 @@
 # hw/sim/run.sh [lint|sim|all]   (default: all)
 #
 #   lint  Verilator lint of backline_hsb_top
-#   sim   tb_hwhs_engine, tb_hwhs_hsb, tb_vp_bypass, tb_rx_parser, tb_stx_strip and tb_mrmac_tx_cdc
+#   sim   tb_hwhs_engine, tb_hwhs_hsb, tb_vp_bypass, tb_rx_parser, tb_stx_strip, tb_mrmac_tx_cdc
+#         and tb_mrmac_tx_cdc_rst
 #
 # Needs Verilator >= 5.048.
 set -euo pipefail
@@ -95,4 +96,11 @@ if [ "$what" = sim ] || [ "$what" = all ]; then
     "$OUT/obj_txcdc/tb_mrmac_tx_cdc"
     echo "== run tb_mrmac_tx_cdc +busy"
     "$OUT/obj_txcdc/tb_mrmac_tx_cdc" +busy
+
+    echo "== build tb_mrmac_tx_cdc_rst"
+    verilator --binary --timing --assert -j 0 "${WARN[@]}" --top-module tb_mrmac_tx_cdc_rst -Mdir "$OUT/obj_txrst" \
+        "$HERE/xpm_models.sv" "$REPO/hw/rtl/top/mrmac_tx_cdc.sv" "$HERE/tb_mrmac_tx_cdc_rst.sv" -o tb_mrmac_tx_cdc_rst \
+        > "$OUT/build_txrst.log" 2>&1 || { tail -40 "$OUT/build_txrst.log"; exit 1; }
+    echo "== run tb_mrmac_tx_cdc_rst"
+    "$OUT/obj_txrst/tb_mrmac_tx_cdc_rst"
 fi
