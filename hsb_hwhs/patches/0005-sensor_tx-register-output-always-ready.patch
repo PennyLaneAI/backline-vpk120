@@ -12,7 +12,7 @@ diff --color -ruN s3/sensor_tx/tx_stream_buffer.sv s4/sensor_tx/tx_stream_buffer
 @@ -24,6 +24,9 @@
    parameter   SENSOR_DWIDTH     = 128,
    parameter   FIFO_DEPTH        = 8192,
-   parameter   SINGLE_CLOCK      = 0,     // 1: i_hif_clk and i_sif_clk are the same clock, no CDC
+   parameter   SINGLE_CLOCK      = 0,
 +  // 1: the sink never deasserts i_axis_tready, so the output is the input registered once
 +  // instead of the FIFO's output. Needs SINGLE_CLOCK and HOST_DWIDTH == SENSOR_DWIDTH.
 +  parameter   NO_BACKPRESSURE   = 0,
