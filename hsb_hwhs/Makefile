@@ -3,7 +3,7 @@
 #
 #   make amd AMD="<dir>/reference design VPK120_mrmac_rev_1.3.zip" [WITH_BSP=1]
 #                                   unpack AMD's reference design (and its BSP) into build/amd
-#   make hw [HIF_MHZ=250] [JOBS=8]  fresh Vivado project, bitstream, XSA (Vivado 2024.2)
+#   make hw [HIF_MHZ=320] [JOBS=8]  fresh Vivado project, bitstream, XSA (Vivado 2024.2)
 #   make project                    only create the Vivado project
 #   make petalinux [BSP=<bsp>]      PetaLinux 2024.2 image and jtag-boot.tcl (source settings.sh first)
 #   make boot                       boot the board over JTAG
@@ -15,7 +15,7 @@
 SHELL   := /bin/bash
 REPO    := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BUILD   := $(REPO)/build
-HIF_MHZ ?= 250
+HIF_MHZ ?= 320
 JOBS    ?= 8
 VIVADO  ?= vivado
 BSP     ?= $(BUILD)/amd/sw/xilinx-vpk120-xsct-v2024.2-final.bsp

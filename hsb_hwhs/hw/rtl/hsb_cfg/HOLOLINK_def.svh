@@ -25,9 +25,9 @@ package HOLOLINK_pkg;
 // Used for internal timer calculation
 //-----------------------------------------------------
 
-  // 250 MHz default, overridable by the build script.
+  // 320 MHz default, overridable by the build script.
   `ifndef HIF_CLK_FREQ
-  `define HIF_CLK_FREQ  250000000
+  `define HIF_CLK_FREQ  320000000
   `endif
 
 //-----------------------------------------------------
@@ -106,6 +106,15 @@ package HOLOLINK_pkg;
   `endif
 
 //-----------------------------------------------------
+// Latency (patches/0002-0006)
+//-----------------------------------------------------
+
+  `define DISABLE_VLAN          // No VLAN tags on the link: no VLAN insert or remove stage.
+  `define SIF_ON_HIF_CLK        // Both sensor ports run on hif (backline_hsb_top): single-clock FIFOs.
+  `define SIF_TX_ALWAYS_READY   // hwhs never deasserts sif_tx_tready: the reply skips the sensor-TX FIFO.
+  `define SIF_RX_VP_BYPASS      // One-beat sensor packets (hwhs requests) skip the virtual port's FIFO when it is empty.
+
+//-----------------------------------------------------
 // Host IF
 //-----------------------------------------------------
 
@@ -115,7 +124,7 @@ package HOLOLINK_pkg;
   `define HOST_IF_INST    2                  // VPK120: 2 (RFSoC: 1).
                                              //         port 0 = MRMAC 100G to the coprocessor,
                                              //         port 1 = the A72's ECB mailbox (hwhs_ecb_mbox).
-  `define HOST_MTU        4096               // Maximum Transmission Unit for Ethernet packet. Valid values: 1500, 4096
+  `define HOST_MTU        1500               // Maximum Transmission Unit for Ethernet packet. Valid values: 1500, 4096
 
 //------------------------------------------------------------------------------
 // Peripheral Control

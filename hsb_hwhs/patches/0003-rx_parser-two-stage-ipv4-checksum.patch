@@ -1,0 +1,93 @@
+From: Hongsheng Zheng <hongsheng.zheng@xanadu.ai>
+Date: Wed, 18 Nov 2026 22:30:00 -0500
+Subject: [PATCH] rx_parser: two-stage IPv4 header checksum
+
+The parser checks each frame's IPv4 header checksum before it releases the
+frame, and that check took five clock cycles. It now takes two: the first adds
+the header's ten 16-bit words, the second folds the carries and compares. Each
+frame leaves the parser three cycles sooner, and the same headers pass or fail
+as before.
+---
+diff --color -ruN s1/rx_parser/rx_parser.sv s2/rx_parser/rx_parser.sv
+--- s1/rx_parser/rx_parser.sv	2026-11-18 21:42:17
++++ s2/rx_parser/rx_parser.sv	2026-11-18 21:45:03
+@@ -303,11 +303,9 @@
+ // IPV4
+ //------------------------------------------------------------------------------------------------//
+
+-//IPv4 Checksum
+-logic [16:0]                          ipv4_calc_stage1  [5];
+-logic [16:0]                          ipv4_calc_stage2  [3];
+-logic [16:0]                          ipv4_calc_stage3  [2];
+-logic [16:0]                          ipv4_calc_stage4  [1];
++//IPv4 Checksum: the ten header words added up in one stage, carries folded and checked in the next
++logic [19:0]                          ipv4_sum;
++logic [16:0]                          ipv4_fold;
+ logic                                 ipv4_iserr;
+ logic                                 ipv4_empty;
+ logic                                 fcs_empty;
+@@ -321,13 +319,12 @@
+ logic                                 buf_rls_afull;
+
+
++assign ipv4_fold = ipv4_sum[15:0] + ipv4_sum[19:16];
++
+ //calculated value should be 0xFFFF.
+ always_ff @(posedge host_clk) begin
+   if (host_rst) begin
+-    ipv4_calc_stage1                    <= '{default:0};
+-    ipv4_calc_stage2                    <= '{default:0};
+-    ipv4_calc_stage3                    <= '{default:0};
+-    ipv4_calc_stage4                    <= '{default:0};
++    ipv4_sum                            <= '0;
+     parser_ipv4_chksum_err_cnt          <= '0;
+     parser_ipv4_chksum_iserr            <= '0;
+     is_ipv4_type                        <= '0;
+@@ -347,31 +344,16 @@
+     end
+
+     if (hdr_valid) begin
+-      ipv4_calc_stage1[0]               <= {ip_hdr_i.ver_ihl, ip_hdr_i.dscp_ecn} + ip_hdr_i.length;
+-      ipv4_calc_stage1[1]               <= ip_hdr_i.id + ip_hdr_i.flags_frag;
+-      ipv4_calc_stage1[2]               <= {ip_hdr_i.ttl, ip_hdr_i.protocol} + ip_hdr_i.chksum;
+-      ipv4_calc_stage1[3]               <= ip_hdr_i.src_addr[31:16] + ip_hdr_i.src_addr[15:0];
+-      ipv4_calc_stage1[4]               <= ip_hdr_i.dest_addr[31:16] + ip_hdr_i.dest_addr[15:0];
++      ipv4_sum                          <= {ip_hdr_i.ver_ihl, ip_hdr_i.dscp_ecn} + ip_hdr_i.length
++                                         + ip_hdr_i.id + ip_hdr_i.flags_frag
++                                         + {ip_hdr_i.ttl, ip_hdr_i.protocol} + ip_hdr_i.chksum
++                                         + ip_hdr_i.src_addr[31:16] + ip_hdr_i.src_addr[15:0]
++                                         + ip_hdr_i.dest_addr[31:16] + ip_hdr_i.dest_addr[15:0];
+     end
+
+-    if (proc_pipeline[0]) begin
+-      ipv4_calc_stage2[0]               <= ipv4_calc_stage1[0][15:0] + ipv4_calc_stage1[1][15:0];
+-      ipv4_calc_stage2[1]               <= ipv4_calc_stage1[2][15:0] + ipv4_calc_stage1[3][15:0];
+-      ipv4_calc_stage2[2]               <= ipv4_calc_stage1[4][15:0] + (ipv4_calc_stage1[0][16] + ipv4_calc_stage1[1][16] + ipv4_calc_stage1[2][16] + ipv4_calc_stage1[3][16] + ipv4_calc_stage1[4][16]);
++    if (proc_pipeline[0] && (is_ipv4_type[0])) begin
++      parser_ipv4_chksum_iserr        <= !(&(ipv4_fold[15:0] + ipv4_fold[16]));
+     end
+-
+-    if (proc_pipeline[1]) begin
+-      ipv4_calc_stage3[0]               <= ipv4_calc_stage2[0][15:0] + ipv4_calc_stage2[1][15:0];
+-      ipv4_calc_stage3[1]               <= ipv4_calc_stage2[2][15:0] + (ipv4_calc_stage2[0][16] + ipv4_calc_stage2[1][16] + ipv4_calc_stage2[2][16]);
+-    end
+-
+-    if (proc_pipeline[2]) begin
+-      ipv4_calc_stage4[0]               <= (ipv4_calc_stage3[0][16] + ipv4_calc_stage3[1][16]) + ipv4_calc_stage3[0][15:0] + ipv4_calc_stage3[1][15:0];
+-    end
+-
+-    if (proc_pipeline[3] && (is_ipv4_type[3])) begin
+-      parser_ipv4_chksum_iserr        <= !(&(ipv4_calc_stage4[0][15:0] + ipv4_calc_stage4[0][16]));
+-    end
+     else begin
+       parser_ipv4_chksum_iserr        <= '0;
+     end
+@@ -384,7 +366,7 @@
+ ) ipv4_buffer (
+   .clk      ( host_clk                 ),
+   .rst      ( host_rst                 ),
+-  .wr       ( proc_pipeline[4]         ),
++  .wr       ( proc_pipeline[1]         ),
+   .din      ( parser_ipv4_chksum_iserr ),
+   .full     (                          ),
+   .afull    (                          ),

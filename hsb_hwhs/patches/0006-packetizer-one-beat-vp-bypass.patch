@@ -1,0 +1,211 @@
+From: Hongsheng Zheng <hongsheng.zheng@xanadu.ai>
+Date: Fri, 20 Nov 2026 18:00:00 -0500
+Subject: [PATCH] packetizer: one-beat packets skip the bypass virtual port's FIFO
+
+The bypass virtual port sends every sensor packet through its FIFO, which
+takes four cycles even when the FIFO is empty. With SIF_RX_VP_BYPASS defined,
+a one-beat packet that finds the virtual port empty goes to an output register
+instead. A packet that arrives while that register is full waits in the FIFO
+behind it, so packets stay in order. This needs SIF_ON_HIF_CLK and a sensor
+width equal to the host width.
+---
+diff --color -ruN a/packetizer/packetizer_top.sv b/packetizer/packetizer_top.sv
+--- a/packetizer/packetizer_top.sv	2026-11-20 17:53:53
++++ b/packetizer/packetizer_top.sv	2026-11-20 17:53:53
+@@ -33,6 +33,9 @@
+     parameter  PACKETIZER_ENABLE = 0,
+     // 1: the sensor and host clocks are the same clock (bypass virtual port only).
+     parameter  SINGLE_CLOCK      = 0,
++    // 1: a one-beat packet that arrives while the bypass virtual port is empty skips its FIFO.
++    // Needs SINGLE_CLOCK and DIN_WIDTH == DOUT_WIDTH.
++    parameter  VP_BYPASS         = 0,
+     parameter  W_USER            = 1,
+     // Optional pruning of the generated static pattern catalog.
+     parameter logic [63:0] PATTERN_MASK = {64{1'b1}},
+@@ -565,6 +568,7 @@
+         .CTRL_WIDTH ( 1                     ),
+         .DYNAMIC_VP ( 0                     ),
+         .SINGLE_CLOCK ( SINGLE_CLOCK        ),
++        .BYPASS_SINGLE_BEAT ( VP_BYPASS      ),
+         .MTU        ( MTU                   )
+       ) bypass_vp (
+         .i_sclk             ( i_sclk                              ),
+diff --color -ruN a/packetizer/virtual_port.sv b/packetizer/virtual_port.sv
+--- a/packetizer/virtual_port.sv	2026-11-20 17:53:53
++++ b/packetizer/virtual_port.sv	2026-11-20 18:16:47
+@@ -24,6 +24,8 @@
+   parameter          CTRL_WIDTH  = 1,
+   parameter          MTU         = 1500,
+   parameter          SINGLE_CLOCK = 0,  // 1: i_sclk and i_pclk are the same clock source, no CDC
++  // 1: a one-beat packet skips the FIFO when nothing is buffered (needs SINGLE_CLOCK)
++  parameter          BYPASS_SINGLE_BEAT = 0,
+   localparam integer AE_FLAG     = (((MTU-'d79) / (DOUT_WIDTH/8))+1),
+   localparam integer WR_VP_DEPTH = AE_FLAG*2,
+   localparam integer RD_VP_DEPTH = AE_FLAG*2,
+@@ -56,6 +58,7 @@
+ logic [VP_SIZE-1   :0] vp_wr_data;
+ logic                  wr_en;
+ logic                  din_tlast_r;
++logic                  byp_take;   // this input beat skips the FIFO (BYPASS_SINGLE_BEAT)
+
+ generate
+   if (DYNAMIC_VP==1) begin
+@@ -163,7 +166,7 @@
+     end
+     else begin
+       vp_wr_data      <= din[select*VP_SIZE+:VP_SIZE];
+-      wr_en           <= commit && din_valid;
++      wr_en           <= commit && din_valid && !byp_take;
+       din_tlast_r     <= din_tlast;
+     end
+   end
+@@ -183,6 +186,116 @@
+ logic       w_axis_tvalid;
+ logic       r_fifo_aempty;
+
++if (BYPASS_SINGLE_BEAT) begin: gen_bypass
++  if (!SINGLE_CLOCK || DYNAMIC_VP || (VP_SIZE != DOUT_WIDTH) || (VP_SIZE != DIN_WIDTH))
++    $error("virtual_port: BYPASS_SINGLE_BEAT needs SINGLE_CLOCK, a static VP and VP_SIZE == DIN_WIDTH == DOUT_WIDTH");
++
++  logic                  fifo_aempty;
++  logic                  fifo_full;
++  logic                  fifo_tready;
++  logic                  fifo_tlast;
++  logic [DOUT_WIDTH-1:0] fifo_tdata;
++  logic                  fifo_gate;
++  logic                  in_pkt;      // a packet's earlier beats went into the FIFO
++  logic                  byp_valid;
++  logic [DOUT_WIDTH-1:0] byp_data;
++  logic [$clog2(WR_VP_DEPTH+4):0] fifo_beats;  // beats taken into the FIFO path and not yet sent
++
++  // A beat skips the FIFO only when it is a whole one-beat packet, no beat is anywhere on the FIFO
++  // path (write register, FIFO, output stage) and the bypass register is free. Anything that
++  // arrives while the register holds a beat queues in the FIFO behind it, so order is kept.
++  assign byp_take = ctrl[0] && din_valid && din_tlast && !in_pkt && !byp_valid && (fifo_beats == '0);
++
++  always_ff @(posedge i_sclk) begin
++    if (i_srst) begin
++      in_pkt     <= '0;
++      byp_valid  <= '0;
++      byp_data   <= '0;
++      fifo_beats <= '0;
++    end
++    else begin
++      fifo_beats <= fifo_beats + (ctrl[0] && din_valid && !byp_take) - (w_axis_tvalid && fifo_tready);
++      if (ctrl[0] && din_valid && !byp_take)
++        in_pkt <= !din_tlast;
++      if (!byp_valid)
++        byp_data <= din;   // loads while free, so the 512-bit enable comes from a flop
++      if (byp_take)
++        byp_valid <= '1;
++      else if (i_axis_tready)
++        byp_valid <= '0;
++    end
++  end
++
++  always_ff @(posedge i_pclk) begin
++    if (i_prst) begin
++      out_is_last    <= '0;
++      tlast_buffered <= '0;
++    end
++    else begin
++      out_is_last    <= (w_axis_tvalid && fifo_tlast && fifo_tready);
++      tlast_buffered <= tlast_buffered + in_is_last_sync - out_is_last;
++    end
++  end
++
++  assign in_is_last      = (din_tlast_r && wr_en);
++  assign in_is_last_sync = in_is_last;
++
++  axis_buffer #(
++    .IN_DWIDTH         ( VP_SIZE         ),
++    .OUT_DWIDTH        ( DOUT_WIDTH      ),
++    .BUF_DEPTH         ( WR_VP_DEPTH     ),
++    .WAIT2SEND         ( 0               ),
++    .DUAL_CLOCK        ( 0               ),
++    .ALMOST_FULL_DEPTH ( AF_FLAG         ),
++    .ALMOST_EMPTY_DEPTH( AE_FLAG         ),
++    .OUTPUT_SKID       ( 1               ),
++    .NO_BACKPRESSURE   ( 1               )
++  ) axis_buffer (
++    .in_clk           ( i_sclk          ),
++    .in_rst           ( i_srst          ),
++    .out_clk          ( i_pclk          ),
++    .out_rst          ( i_prst          ),
++    .i_axis_rx_tvalid ( wr_en           ),
++    .i_axis_rx_tdata  ( vp_wr_data      ),
++    .i_axis_rx_tlast  ( din_tlast_r     ),
++    .i_axis_rx_tkeep  ( '1              ),
++    .i_axis_rx_tuser  ( '0              ),
++    .o_axis_rx_tready (                 ),
++    .o_fifo_aempty    ( fifo_aempty     ),
++    .o_fifo_afull     ( almost_full     ),
++    .o_fifo_empty     ( is_empty        ),
++    .o_fifo_full      ( fifo_full       ),
++    .o_axis_tx_tvalid ( w_axis_tvalid   ),
++    .o_axis_tx_tdata  ( fifo_tdata      ),
++    .o_axis_tx_tlast  ( fifo_tlast      ),
++    .o_axis_tx_tkeep  (                 ),
++    .o_axis_tx_tuser  (                 ),
++    .i_axis_tx_tready ( fifo_tready     )
++  );
++
++  always_ff @(posedge i_pclk) begin
++    if (i_prst) begin
++      r_fifo_aempty <= '1;
++    end
++    else begin
++      if (!fifo_aempty || fifo_tready) begin
++        r_fifo_aempty <= fifo_aempty;
++      end
++    end
++  end
++
++  // The bypass register goes out first; the FIFO's output waits while it holds a beat.
++  assign fifo_tready   = i_axis_tready && !byp_valid;
++  assign fifo_gate     = !r_fifo_aempty || fifo_tready || ((|tlast_buffered) && !out_is_last);
++  assign o_axis_tvalid = byp_valid || (fifo_gate && w_axis_tvalid);
++  assign o_axis_tdata  = byp_valid ? byp_data : fifo_tdata;
++  assign o_axis_tlast  = byp_valid || fifo_tlast;
++  assign o_axis_tkeep  = '1;
++  assign o_axis_tuser  = '0;
++end
++else begin: gen_fifo
++  assign byp_take = '0;
++
+ always_ff @(posedge i_pclk) begin
+   if (i_prst) begin
+     out_is_last    <= '0;
+@@ -260,5 +373,7 @@
+ assign  o_axis_tkeep  = '1;
+ assign  o_axis_tuser  = '0;
+ assign  o_axis_tvalid = (!r_fifo_aempty || i_axis_tready || ((|tlast_buffered) && !out_is_last)) ? w_axis_tvalid : '0;
++
++end
+
+ endmodule
+\ No newline at end of file
+diff --color -ruN a/top/HOLOLINK_top.sv b/top/HOLOLINK_top.sv
+--- a/top/HOLOLINK_top.sv	2026-11-20 17:53:53
++++ b/top/HOLOLINK_top.sv	2026-11-20 17:53:53
+@@ -184,6 +184,12 @@
+   localparam SIF_SINGLE_CLOCK = 0;
+ `endif
+
++`ifdef SIF_RX_VP_BYPASS
++  localparam SIF_RX_VP_BYPASS_EN = 1;  // one-beat sensor packets skip the bypass virtual port's FIFO
++`else
++  localparam SIF_RX_VP_BYPASS_EN = 0;
++`endif
++
+ `ifdef SIF_TX_ALWAYS_READY
+   localparam SIF_TX_NO_BACKPRESSURE = 1;  // sensor-TX sinks never deassert tready: no output FIFO
+ `else
+@@ -1505,6 +1511,7 @@
+           .PACKETIZER_ENABLE( SIF_RX_PACKETIZER_EN[i] ),
+           .PATTERN_MASK     ( PACK_PATTERN_MASK        ),
+           .SINGLE_CLOCK     ( SIF_SINGLE_CLOCK        ),
++          .VP_BYPASS        ( SIF_RX_VP_BYPASS_EN     ),
+           .MTU              ( `HOST_MTU               )
+         ) packetizer_top_inst (
+           // Register Map, abp clk domain

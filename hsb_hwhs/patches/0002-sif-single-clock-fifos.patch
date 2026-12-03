@@ -1,0 +1,190 @@
+From: Hongsheng Zheng <hongsheng.zheng@xanadu.ai>
+Date: Wed, 18 Nov 2026 22:30:00 -0500
+Subject: [PATCH] packetizer, sensor_tx: single-clock FIFOs when the sensor ports run on hif
+
+When both sensor ports run on the host interface clock (hif), their dual-clock
+FIFOs only add synchronizer latency. With SIF_ON_HIF_CLK defined, the bypass
+virtual port and the sensor-TX buffer use single-clock FIFOs, and the virtual
+port counts tlast directly instead of through pulse_sync.
+---
+diff --color -ruN s0/packetizer/packetizer_top.sv s1/packetizer/packetizer_top.sv
+--- s0/packetizer/packetizer_top.sv	2026-12-01 18:23:39
++++ s1/packetizer/packetizer_top.sv	2026-12-01 18:23:39
+@@ -31,6 +31,8 @@
+     parameter  MTU               = 1500,
+     // 0: bypass, 1: programmable packetizer, 2: fixed-pattern packetizer.
+     parameter  PACKETIZER_ENABLE = 0,
++    // 1: the sensor and host clocks are the same clock (bypass virtual port only).
++    parameter  SINGLE_CLOCK      = 0,
+     parameter  W_USER            = 1,
+     // Optional pruning of the generated static pattern catalog.
+     parameter logic [63:0] PATTERN_MASK = {64{1'b1}},
+@@ -562,6 +564,7 @@
+         .DOUT_WIDTH ( DOUT_WIDTH            ),
+         .CTRL_WIDTH ( 1                     ),
+         .DYNAMIC_VP ( 0                     ),
++        .SINGLE_CLOCK ( SINGLE_CLOCK        ),
+         .MTU        ( MTU                   )
+       ) bypass_vp (
+         .i_sclk             ( i_sclk                              ),
+diff --color -ruN s0/packetizer/virtual_port.sv s1/packetizer/virtual_port.sv
+--- s0/packetizer/virtual_port.sv	2026-12-01 18:23:39
++++ s1/packetizer/virtual_port.sv	2026-12-01 18:23:39
+@@ -23,6 +23,7 @@
+   parameter          DYNAMIC_VP  = 0,
+   parameter          CTRL_WIDTH  = 1,
+   parameter          MTU         = 1500,
++  parameter          SINGLE_CLOCK = 0,  // 1: i_sclk and i_pclk are the same clock source, no CDC
+   localparam integer AE_FLAG     = (((MTU-'d79) / (DOUT_WIDTH/8))+1),
+   localparam integer WR_VP_DEPTH = AE_FLAG*2,
+   localparam integer RD_VP_DEPTH = AE_FLAG*2,
+@@ -195,14 +196,19 @@
+
+ assign in_is_last = (din_tlast_r && wr_en);
+
+-pulse_sync u_in_is_last_sync (
+-  .src_clk     ( i_sclk          ),
+-  .src_rst     ( i_srst          ),
+-  .dst_clk     ( i_pclk          ),
+-  .dst_rst     ( i_prst          ),
+-  .i_src_pulse ( in_is_last      ),
+-  .o_dst_pulse ( in_is_last_sync )
+-);
++if (SINGLE_CLOCK) begin: gen_tlast_same_clk
++  assign in_is_last_sync = in_is_last;
++end
++else begin: gen_tlast_sync
++  pulse_sync u_in_is_last_sync (
++    .src_clk     ( i_sclk          ),
++    .src_rst     ( i_srst          ),
++    .dst_clk     ( i_pclk          ),
++    .dst_rst     ( i_prst          ),
++    .i_src_pulse ( in_is_last      ),
++    .o_dst_pulse ( in_is_last_sync )
++  );
++end
+
+ logic fifo_aempty;
+ logic fifo_full;
+@@ -212,7 +218,7 @@
+   .OUT_DWIDTH        ( DOUT_WIDTH      ), // bit width of output data
+   .BUF_DEPTH         ( WR_VP_DEPTH     ),
+   .WAIT2SEND         ( 0               ),
+-  .DUAL_CLOCK        ( 1               ),
++  .DUAL_CLOCK        ( SINGLE_CLOCK ? 0 : 1 ),
+   .ALMOST_FULL_DEPTH ( AF_FLAG         ),
+   .ALMOST_EMPTY_DEPTH( AE_FLAG         ),
+   .OUTPUT_SKID       ( 1               ),
+diff --color -ruN s0/reset_gen/reset_gen.sv s1/reset_gen/reset_gen.sv
+--- s0/reset_gen/reset_gen.sv	2026-12-01 18:23:39
++++ s1/reset_gen/reset_gen.sv	2026-12-01 18:23:39
+@@ -15,7 +15,8 @@
+
+ module reset_gen #(
+   parameter NUM_SENSOR_RX = 2,
+-  parameter NUM_SENSOR_TX = 1
++  parameter NUM_SENSOR_TX = 1,
++  parameter SIF_ON_HIF    = 0
+ )(
+   input                                             i_sys_rst,   // asynchronous active low pushbutton reset
+   input                                             i_cfg_rst,   // soft system active high reset
+@@ -60,6 +61,10 @@
+ generate
+   if (NUM_SENSOR_RX > 0) begin
+     for (genvar i=0; i<NUM_SENSOR_RX; i++) begin : gen_sif_rx_rst
++    if (SIF_ON_HIF) begin : gen_hif
++      assign o_sif_rx_rst[i] = o_hif_rst;
++    end
++    else begin : gen_sync
+     // SIF reset
+     reset_sync u_sif_rx_rst (
+       .i_clk    ( i_sif_rx_clk[i] ),
+@@ -72,6 +77,7 @@
+       .o_srst_n (                 )
+     );
+     end
++    end
+   end else begin
+     assign o_sif_rx_rst = 1'b0;
+   end
+@@ -80,6 +86,10 @@
+ generate
+   if (NUM_SENSOR_TX > 0) begin
+     for (genvar i=0; i<NUM_SENSOR_TX; i++) begin : gen_sif_tx_rst
++      if (SIF_ON_HIF) begin : gen_hif
++        assign o_sif_tx_rst[i] = o_hif_rst;
++      end
++      else begin : gen_sync
+       // SIF reset
+       reset_sync u_sif_tx_rst (
+         .i_clk    ( i_sif_tx_clk[i] ),
+@@ -91,6 +101,7 @@
+         .o_srst   ( o_sif_tx_rst[i] ),
+         .o_srst_n (                 )
+       );
++      end
+     end
+   end else begin
+     assign o_sif_tx_rst = 1'b0;
+diff --color -ruN s0/sensor_tx/tx_stream_buffer.sv s1/sensor_tx/tx_stream_buffer.sv
+--- s0/sensor_tx/tx_stream_buffer.sv	2026-12-01 18:23:39
++++ s1/sensor_tx/tx_stream_buffer.sv	2026-12-01 18:23:39
+@@ -23,6 +23,7 @@
+   parameter   NUM_HOSTS         = 1,
+   parameter   SENSOR_DWIDTH     = 128,
+   parameter   FIFO_DEPTH        = 8192,
++  parameter   SINGLE_CLOCK      = 0,
+   localparam  HOST_KEEP_WIDTH   = (HOST_DWIDTH / 8),
+   localparam  SENSOR_KEEP_WIDTH = (SENSOR_DWIDTH / 8),
+   parameter   MTU               = 1500
+@@ -152,7 +153,7 @@
+   .IN_DWIDTH                  ( HOST_DWIDTH           ),
+   .OUT_DWIDTH                 ( SENSOR_DWIDTH         ),
+   .BUF_DEPTH                  ( FIFO_DEPTH            ),
+-  .DUAL_CLOCK                 ( 1                     )
++  .DUAL_CLOCK                 ( SINGLE_CLOCK ? 0 : 1  )
+ ) u_axis_tx_buffer (
+   .in_clk                     ( i_hif_clk             ),
+   .in_rst                     ( i_hif_rst             ),
+diff --color -ruN s0/top/HOLOLINK_top.sv s1/top/HOLOLINK_top.sv
+--- s0/top/HOLOLINK_top.sv	2026-12-01 18:23:39
++++ s1/top/HOLOLINK_top.sv	2026-12-01 18:23:39
+@@ -178,6 +178,12 @@
+   localparam VLAN_DISABLE = 0;
+ `endif
+
++`ifdef SIF_ON_HIF_CLK
++  localparam SIF_SINGLE_CLOCK = 1;
++`else
++  localparam SIF_SINGLE_CLOCK = 0;
++`endif
++
+ //------------------------------------------------------------------------------------------------//
+ // Reset Generator
+ //------------------------------------------------------------------------------------------------//
+@@ -230,7 +236,8 @@
+
+ reset_gen #(
+   .NUM_SENSOR_RX ( NUM_SENSOR_RX      ),
+-  .NUM_SENSOR_TX ( NUM_SENSOR_TX      )
++  .NUM_SENSOR_TX ( NUM_SENSOR_TX      ),
++  .SIF_ON_HIF    ( SIF_SINGLE_CLOCK   )
+ ) u_rst_gen(
+   .i_sys_rst     ( i_sys_rst          ),
+   .i_cfg_rst     ( o_sw_sys_rst       ),
+@@ -1491,6 +1498,7 @@
+           .NUM_CYCLES       ( PACK_NUM_CYCLES         ),
+           .PACKETIZER_ENABLE( SIF_RX_PACKETIZER_EN[i] ),
+           .PATTERN_MASK     ( PACK_PATTERN_MASK        ),
++          .SINGLE_CLOCK     ( SIF_SINGLE_CLOCK        ),
+           .MTU              ( `HOST_MTU               )
+         ) packetizer_top_inst (
+           // Register Map, abp clk domain
+@@ -1691,6 +1699,7 @@
+           .NUM_HOSTS              ( `HOST_IF_INST                                                    ),
+           .SENSOR_DWIDTH          ( SIF_TX_WIDTH[i]                                                  ),
+           .FIFO_DEPTH             ( SIF_TX_BUF_SIZE                     [i]                          ),
++          .SINGLE_CLOCK           ( SIF_SINGLE_CLOCK                                                 ),
+           .MTU                    ( `HOST_MTU                                                        )
+         ) u_tx_stream_buffer (
+           //Clock and Reset

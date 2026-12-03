@@ -1,0 +1,134 @@
+From: Hongsheng Zheng <hongsheng.zheng@xanadu.ai>
+Date: Fri, 20 Nov 2026 19:00:00 -0500
+Subject: [PATCH] rx_parser: release a frame two cycles sooner
+
+The parser releases a frame once every metadata FIFO holds an entry for it.
+With no VLAN tag and the IPv4 header in the first beat, the IPv4 checksum is
+now added up as that beat arrives, so its result reaches the FIFO with the
+rest of the header instead of a cycle later. The parser also reads the FIFOs
+in the cycle they all hold the entry, instead of a cycle after. The same
+frames pass or fail as before.
+---
+diff -ruN a/rx_parser/rx_parser.sv b/rx_parser/rx_parser.sv
+--- a/rx_parser/rx_parser.sv	2026-11-20 17:53:53
++++ b/rx_parser/rx_parser.sv	2026-11-20 18:31:43
+@@ -282,7 +282,10 @@
+ logic [IPV4_STAGES-1:0]    proc_pipeline;
+ logic                      axis_rx_tlast_prev;
+ logic                      one_cycle;
++logic                      proc_start;   // proc_pipeline[0] is set next cycle
+ 
++assign proc_start = (proc_pipeline[0] && !one_cycle) ? '0 : hdr_valid;  // Pulse hdr_valid
++
+ //Raise packet active after the first tvalid following a tlast.
+ always_ff @(posedge host_clk) begin
+   if (host_rst) begin
+@@ -292,7 +295,7 @@
+   end
+   else begin
+     proc_pipeline[IPV4_STAGES-1:1] <= {proc_pipeline[IPV4_STAGES-2:0]};
+-    proc_pipeline[0]               <= (proc_pipeline[0] && !one_cycle) ? '0 : hdr_valid;  // Pulse hdr_valid
++    proc_pipeline[0]               <= proc_start;
+     axis_rx_tlast_prev             <= i_axis_rx_tlast && i_axis_rx_tvalid;
+     // Back to back single-cycle packets
+     one_cycle                      <= (HDR_DECODE_BEAT != 0) ? '0 : (i_axis_rx_tvalid && axis_rx_tlast_prev);
+@@ -303,8 +306,16 @@
+ // IPV4
+ //------------------------------------------------------------------------------------------------//
+ 
+-//IPv4 Checksum: the ten header words added up in one stage, carries folded and checked in the next
++//IPv4 Checksum: the ten header words added up in one stage, carries folded and checked in the next.
++//With no VLAN tag and the IPv4 header in the first beat, the words are added as that beat arrives
++//and the result goes to the metadata FIFO with the header, one cycle sooner.
++localparam EARLY_IPV4 = VLAN_DISABLE && ((ETH_BYTES + IP_BYTES) <= KEEP_WIDTH);
++
+ logic [19:0]                          ipv4_sum;
++logic                                 rx_sof;         // the next input beat starts a frame
++logic [19:0]                          ipv4_raw_sum;   // EARLY_IPV4: from the input beat
++logic                                 ipv4_raw_type;
++logic                                 ipv4_is_type;   // EARLY_IPV4: the frame in ipv4_sum is IPv4
+ logic [16:0]                          ipv4_fold;
+ logic                                 ipv4_iserr;
+ logic                                 ipv4_empty;
+@@ -321,10 +332,26 @@
+ 
+ assign ipv4_fold = ipv4_sum[15:0] + ipv4_sum[19:16];
+ 
++if (EARLY_IPV4) begin: gen_early_ipv4
++  logic [15:0] ipv4_word [IP_BYTES/2];
++  for (genvar w = 0; w < IP_BYTES/2; w++) begin: gen_word
++    assign ipv4_word[w] = {i_axis_rx_tdata[(ETH_BYTES+2*w)*8+:8], i_axis_rx_tdata[(ETH_BYTES+2*w+1)*8+:8]};
++  end
++  assign ipv4_raw_sum  = ipv4_word[0] + ipv4_word[1] + ipv4_word[2] + ipv4_word[3] + ipv4_word[4]
++                       + ipv4_word[5] + ipv4_word[6] + ipv4_word[7] + ipv4_word[8] + ipv4_word[9];
++  assign ipv4_raw_type = ({i_axis_rx_tdata[12*8+:8], i_axis_rx_tdata[13*8+:8]} == 16'h0800);
++end
++else begin: gen_late_ipv4
++  assign ipv4_raw_sum  = '0;
++  assign ipv4_raw_type = '0;
++end
++
+ //calculated value should be 0xFFFF.
+ always_ff @(posedge host_clk) begin
+   if (host_rst) begin
+     ipv4_sum                            <= '0;
++    rx_sof                              <= '1;
++    ipv4_is_type                        <= '0;
+     parser_ipv4_chksum_err_cnt          <= '0;
+     parser_ipv4_chksum_iserr            <= '0;
+     is_ipv4_type                        <= '0;
+@@ -343,7 +370,17 @@
+       parser_ipv4_chksum_err_cnt          <= (parser_ipv4_chksum_err_cnt[32]) ? '1 : parser_ipv4_chksum_err_cnt + parser_ipv4_chksum_iserr;
+     end
+ 
+-    if (hdr_valid) begin
++    if (i_axis_rx_tvalid) begin
++      rx_sof                            <= i_axis_rx_tlast;
++    end
++
++    if (EARLY_IPV4) begin
++      if (i_axis_rx_tvalid && rx_sof) begin
++        ipv4_sum                        <= ipv4_raw_sum;
++        ipv4_is_type                    <= ipv4_raw_type;
++      end
++    end
++    else if (hdr_valid) begin
+       ipv4_sum                          <= {ip_hdr_i.ver_ihl, ip_hdr_i.dscp_ecn} + ip_hdr_i.length
+                                          + ip_hdr_i.id + ip_hdr_i.flags_frag
+                                          + {ip_hdr_i.ttl, ip_hdr_i.protocol} + ip_hdr_i.chksum
+@@ -351,7 +388,7 @@
+                                          + ip_hdr_i.dest_addr[31:16] + ip_hdr_i.dest_addr[15:0];
+     end
+ 
+-    if (proc_pipeline[0] && (is_ipv4_type[0])) begin
++    if (EARLY_IPV4 ? (proc_start && ipv4_is_type) : (proc_pipeline[0] && is_ipv4_type[0])) begin
+       parser_ipv4_chksum_iserr        <= !(&(ipv4_fold[15:0] + ipv4_fold[16]));
+     end
+     else begin
+@@ -366,7 +403,7 @@
+ ) ipv4_buffer (
+   .clk      ( host_clk                 ),
+   .rst      ( host_rst                 ),
+-  .wr       ( proc_pipeline[1]         ),
++  .wr       ( EARLY_IPV4 ? proc_pipeline[0] : proc_pipeline[1] ),
+   .din      ( parser_ipv4_chksum_iserr ),
+   .full     (                          ),
+   .afull    (                          ),
+@@ -690,14 +727,14 @@
+ logic [ KEEP_WIDTH-1:0]  buf_rmv_axis_tkeep;
+ logic [NUM_LS_INST+USER_WIDTH+2+72:0] buf_rmv_axis_tuser;
+ 
+-// Backpressure
++// Backpressure: a frame's metadata is read in the cycle every metadata FIFO holds it
++assign hdr_ready = (!ipv4_empty && !fcs_empty && !hdr_empty && !ack_empty);
++
+ always_ff @(posedge host_clk) begin
+   if (host_rst) begin
+     buf_axis_tready <= '0;
+-    hdr_ready       <= '0;
+   end
+   else begin
+-    hdr_ready <= (!ipv4_empty && !fcs_empty && !hdr_empty && !hdr_rden && !ack_empty);
+     if (buf_axis_tready) begin
+       buf_axis_tready <= !buf_axis_eop;
+     end

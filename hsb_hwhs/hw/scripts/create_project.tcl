@@ -4,7 +4,7 @@
 # create_project.tcl - create the backline-hsb Vivado project (Vivado 2024.2).
 #
 #   vivado -mode batch -source hw/scripts/create_project.tcl -tclargs \
-#       -amd build/amd/hw -out build/vivado [-hif_mhz 250] [-hsb build/hsb/nv_hsb_ip]
+#       -amd build/amd/hw -out build/vivado [-hif_mhz 320] [-hsb build/hsb/nv_hsb_ip]
 #
 #   -amd      AMD's hw files, from scripts/unpack-amd.sh (build/amd/hw)
 #   -out      where the project goes (build/vivado/backline_hsb/backline_hsb.xpr)
@@ -14,7 +14,7 @@
 set repo    [file normalize [file join [file dirname [info script]] .. ..]]
 set amd_hw  [file join $repo build amd hw]
 set out_dir [file join $repo build vivado]
-set hif_mhz 250.0
+set hif_mhz 320.0
 set hsb_dir [file join $repo third_party hsb nv_hsb_ip]
 
 for {set i 0} {$i < $::argc} {incr i} {
@@ -33,11 +33,8 @@ set part      xcvp1202-vsva2785-2MP-e-S
 set hif_hz    [expr {round($hif_mhz * 1000000.0)}]
 set build_id  [scan [clock format [clock seconds] -format %y%m%d%H] %x]
 
-foreach f [list vpk120m_ernic_ref_design.tcl hdl/mrmac_0_exdes_ernic.sv hdl/mrmac_0_axis_stream_mux.sv \
-               clk_wizard_0.xci default.xdc v350_ddr4_single_lp0.xdc] {
-    if {![file exists [file join $amd_hw $f]]} {
-        error "missing AMD reference design file $amd_hw/$f (run scripts/unpack-amd.sh)"
-    }
+if {![file exists [file join $amd_hw vpk120m_ernic_ref_design.tcl]]} {
+    error "missing AMD reference design file $amd_hw/vpk120m_ernic_ref_design.tcl (run scripts/unpack-amd.sh)"
 }
 
 puts "INFO: repo=$repo amd=$amd_hw out=$out_dir hif=${hif_mhz} MHz build_id=[format 0x%08x $build_id]"
@@ -62,16 +59,6 @@ set src [get_filesets sources_1]
 #################################################
 # Sources
 #################################################
-# AMD MRMAC example design
-add_files -norecurse -fileset $src [list \
-    [file join $amd_hw hdl mrmac_0_exdes_ernic.sv] \
-    [file join $amd_hw hdl mrmac_0_axis_stream_mux.sv] ]
-set_property file_type SystemVerilog [get_files {mrmac_0_exdes_ernic.sv mrmac_0_axis_stream_mux.sv}]
-import_files -fileset $src [list [file join $amd_hw clk_wizard_0.xci]]
-set_property generate_files_for_reference 0 [get_files clk_wizard_0.xci]
-set_property registered_with_manager 1 [get_files clk_wizard_0.xci]
-set_property synth_checkpoint_mode Singular [get_files clk_wizard_0.xci]
-
 # HSB
 set hsb_rtl [lsort [glob [file join $hsb_dir * *.sv]]]
 set hsb_pkg [lsearch -all -inline $hsb_rtl *pkg.sv]
@@ -84,6 +71,9 @@ set_property file_type {Verilog Header} [get_files HOLOLINK_def.svh]
 add_files -norecurse -fileset $src [concat \
     [lsort [glob [file join $repo hw rtl hwhs *.v]]] \
     [list [file join $repo hw rtl demo transport_demo.v] \
+          [file join $repo hw rtl top mrmac_100g.sv] \
+          [file join $repo hw rtl top mrmac_tx_cdc.sv] \
+          [file join $repo hw rtl top mrmac_rx_cdc.sv] \
           [file join $repo hw rtl top backline_hsb_top.sv]] ]
 
 set_property verilog_define [list HIF_CLK_FREQ=$hif_hz BACKLINE_BUILD_ID=$build_id] $src
@@ -98,9 +88,11 @@ amd_load_proc cr_bd_mrmac_0_core_support
 amd_load_proc create_hier_cell_cips_block [list \
     "      PS_USE_M_AXI_FPD {1} \\\n" \
     "      PS_USE_M_AXI_FPD {1} \\\n      PS_USE_M_AXI_LPD {1} \\\n" ]
+source [file join $repo hw bd mrmac_low_latency.tcl]
 source [file join $repo hw bd platform.tcl]
 
 cr_bd_mrmac_0_core_support ""
+mrmac_low_latency_bd
 cr_bd_platform $hif_mhz $build_id
 
 foreach bd {mrmac_0_core_support platform} {
@@ -118,17 +110,19 @@ update_compile_order -fileset $src
 # Constraints
 #################################################
 set con [get_filesets constrs_1]
-import_files -fileset $con [list [file join $amd_hw default.xdc] [file join $amd_hw v350_ddr4_single_lp0.xdc]]
-set_property used_in_synthesis 0 [get_files v350_ddr4_single_lp0.xdc]
-
 add_files -fileset $con [list \
+    [file join $repo hw constraints mrmac_100g.xdc] \
     [file join $repo hw constraints backline_hsb.xdc] \
     [file join $repo hw constraints hsb_ram_style.xdc] ]
+set_property used_in_synthesis 0      [get_files mrmac_100g.xdc]
 set_property used_in_synthesis 0      [get_files backline_hsb.xdc]
 set_property used_in_implementation 0 [get_files hsb_ram_style.xdc]
 set_property target_constrs_file [get_files backline_hsb.xdc] $con
 
-# Explore directives and post-route phys_opt, to close timing at 250 MHz (~2x run time)
+# Explore directives and post-route phys_opt, to close timing at 320 MHz (~2x run time)
 set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
+# Fan-out replication and retiming on the 644.53 MHz MAC-side logic
+set_property STEPS.PHYS_OPT_DESIGN.ARGS.DIRECTIVE AggressiveExplore [get_runs impl_1]
+set_property STEPS.POST_ROUTE_PHYS_OPT_DESIGN.ARGS.DIRECTIVE AggressiveExplore [get_runs impl_1]
 
 puts "INFO: created [get_property DIRECTORY [current_project]]/$proj_name.xpr"

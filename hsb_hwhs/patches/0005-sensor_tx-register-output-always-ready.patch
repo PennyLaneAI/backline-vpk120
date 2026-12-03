@@ -1,0 +1,102 @@
+From: Hongsheng Zheng <hongsheng.zheng@xanadu.ai>
+Date: Wed, 18 Nov 2026 22:30:00 -0500
+Subject: [PATCH] sensor_tx: register the output for a sink that is always ready
+
+Sensor-TX hands each received packet to the sensor side through a FIFO. When
+the reader never deasserts tready, runs on the host clock and takes the host
+data width. With SIF_TX_ALWAYS_READY defined, the output is the input registered once instead.
+---
+diff --color -ruN s3/sensor_tx/tx_stream_buffer.sv s4/sensor_tx/tx_stream_buffer.sv
+--- s3/sensor_tx/tx_stream_buffer.sv	2026-12-01 18:23:40
++++ s4/sensor_tx/tx_stream_buffer.sv	2026-12-01 18:23:40
+@@ -24,6 +24,9 @@
+   parameter   SENSOR_DWIDTH     = 128,
+   parameter   FIFO_DEPTH        = 8192,
+   parameter   SINGLE_CLOCK      = 0,
++  // 1: the sink never deasserts i_axis_tready, so the output is the input registered once
++  // instead of the FIFO's output. Needs SINGLE_CLOCK and HOST_DWIDTH == SENSOR_DWIDTH.
++  parameter   NO_BACKPRESSURE   = 0,
+   localparam  HOST_KEEP_WIDTH   = (HOST_DWIDTH / 8),
+   localparam  SENSOR_KEEP_WIDTH = (SENSOR_DWIDTH / 8),
+   parameter   MTU               = 1500
+@@ -145,8 +148,40 @@
+ );
+
+ assign axis_buffer_tx_tready = (afull_seen_sync & i_axis_tready) || dbg_ena_output_sync;
+-assign o_axis_tvalid         = afull_seen_sync & axis_buffer_tvalid;
+
++logic [SENSOR_DWIDTH-1:0]     buf_tdata;
++logic                         buf_tlast;
++logic                         buf_tuser;
++logic [SENSOR_KEEP_WIDTH-1:0] buf_tkeep;
++
++if (NO_BACKPRESSURE) begin: gen_out_reg
++  if (!SINGLE_CLOCK || HOST_DWIDTH != SENSOR_DWIDTH) begin: gen_bad_cfg
++    $error("tx_stream_buffer: NO_BACKPRESSURE needs SINGLE_CLOCK and HOST_DWIDTH == SENSOR_DWIDTH");
++  end
++  logic                       r_tvalid, r_tlast, r_tuser;
++  logic [HOST_DWIDTH-1:0]     r_tdata;
++  logic [HOST_KEEP_WIDTH-1:0] r_tkeep;
++  always_ff @(posedge i_sif_clk) begin
++    if (i_sif_rst) r_tvalid <= 1'b0;
++    else           r_tvalid <= i_axis_tvalid;
++    r_tlast <= i_axis_tlast;
++    r_tuser <= i_axis_tuser;
++    r_tdata <= i_axis_tdata;
++    r_tkeep <= i_axis_tkeep;
++  end
++  assign o_axis_tvalid = afull_seen_sync & r_tvalid;
++  assign o_axis_tdata  = r_tdata;
++  assign o_axis_tlast  = r_tlast;
++  assign o_axis_tuser  = r_tuser;
++  assign o_axis_tkeep  = r_tkeep;
++end else begin: gen_out_fifo
++  assign o_axis_tvalid = afull_seen_sync & axis_buffer_tvalid;
++  assign o_axis_tdata  = buf_tdata;
++  assign o_axis_tlast  = buf_tlast;
++  assign o_axis_tuser  = buf_tuser;
++  assign o_axis_tkeep  = buf_tkeep;
++end
++
+ //Transmit AXIS buffer
+ axis_buffer_tx #
+ (
+@@ -166,10 +201,10 @@
+   .i_axis_rx_tkeep            ( i_axis_tkeep          ),
+   .o_axis_rx_tready           (                       ),
+   .o_axis_tx_tvalid           ( axis_buffer_tvalid    ),
+-  .o_axis_tx_tdata            ( o_axis_tdata          ),
+-  .o_axis_tx_tlast            ( o_axis_tlast          ),
+-  .o_axis_tx_tuser            ( o_axis_tuser          ),
+-  .o_axis_tx_tkeep            ( o_axis_tkeep          ),
++  .o_axis_tx_tdata            ( buf_tdata             ),
++  .o_axis_tx_tlast            ( buf_tlast             ),
++  .o_axis_tx_tuser            ( buf_tuser             ),
++  .o_axis_tx_tkeep            ( buf_tkeep             ),
+   .i_axis_tx_tready           ( axis_buffer_tx_tready ),
+   .o_buffer_afull             ( /*NC*/                ),
+   .o_buffer_aempty            ( /*NC*/                ),
+diff --color -ruN s3/top/HOLOLINK_top.sv s4/top/HOLOLINK_top.sv
+--- s3/top/HOLOLINK_top.sv	2026-12-01 18:23:40
++++ s4/top/HOLOLINK_top.sv	2026-12-01 18:23:40
+@@ -184,6 +184,12 @@
+   localparam SIF_SINGLE_CLOCK = 0;
+ `endif
+
++`ifdef SIF_TX_ALWAYS_READY
++  localparam SIF_TX_NO_BACKPRESSURE = 1;  // sensor-TX sinks never deassert tready: no output FIFO
++`else
++  localparam SIF_TX_NO_BACKPRESSURE = 0;
++`endif
++
+ //------------------------------------------------------------------------------------------------//
+ // Reset Generator
+ //------------------------------------------------------------------------------------------------//
+@@ -1700,6 +1706,7 @@
+           .SENSOR_DWIDTH          ( SIF_TX_WIDTH[i]                                                  ),
+           .FIFO_DEPTH             ( SIF_TX_BUF_SIZE                     [i]                          ),
+           .SINGLE_CLOCK           ( SIF_SINGLE_CLOCK                                                 ),
++          .NO_BACKPRESSURE        ( SIF_TX_NO_BACKPRESSURE                                           ),
+           .MTU                    ( `HOST_MTU                                                        )
+         ) u_tx_stream_buffer (
+           //Clock and Reset

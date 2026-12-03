@@ -27,7 +27,7 @@ proc path_of {name} {
 foreach c {create_project set_property update_ip_catalog update_compile_order add_files \
            import_files reset_target generate_target launch_runs wait_on_run open_run \
            report_timing_summary report_utilization write_hw_platform save_bd_design \
-           close_bd_design validate_bd_design open_project report_clock_interaction} {
+           open_bd_design close_bd_design validate_bd_design open_project report_clock_interaction} {
     proc $c {args} { return "" }
 }
 proc current_project {args} { return proj }
@@ -98,6 +98,7 @@ proc get_bd_ports {args} {
     return $args
 }
 proc get_bd_intf_ports {args} { return [get_bd_ports {*}$args] }
+proc get_bd_nets {args} { return "" }
 proc connect_bd_net {args} { return "" }
 proc connect_bd_intf_net {args} { return "" }
 proc delete_bd_objs {args} { return "" }

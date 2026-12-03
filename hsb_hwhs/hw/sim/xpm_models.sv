@@ -203,3 +203,52 @@ module xpm_cdc_array_single #(
   end
   assign dest_out = sync[DEST_SYNC_FF-1];
 endmodule
+
+module xpm_cdc_gray #(
+  parameter integer DEST_SYNC_FF          = 4,
+  parameter integer INIT_SYNC_FF          = 0,
+  parameter integer REG_OUTPUT            = 0,
+  parameter integer SIM_ASSERT_CHK        = 0,
+  parameter integer SIM_LOSSLESS_GRAY_CHK = 0,
+  parameter integer WIDTH                 = 2
+) (
+  input  wire             src_clk,
+  input  wire [WIDTH-1:0] src_in_bin,
+  input  wire             dest_clk,
+  output wire [WIDTH-1:0] dest_out_bin
+);
+  logic [WIDTH-1:0] gray = '0;
+  logic [WIDTH-1:0] sync [DEST_SYNC_FF];
+  logic [WIDTH-1:0] bin, bin_r = '0;
+  initial for (int i = 0; i < DEST_SYNC_FF; i++) sync[i] = '0;
+  always_ff @(posedge src_clk) gray <= src_in_bin ^ (src_in_bin >> 1);
+  always_ff @(posedge dest_clk) begin
+    sync[0] <= gray;
+    for (int i = 1; i < DEST_SYNC_FF; i++) sync[i] <= sync[i - 1];
+  end
+  always_comb begin
+    bin[WIDTH-1] = sync[DEST_SYNC_FF-1][WIDTH-1];
+    for (int i = WIDTH - 2; i >= 0; i--) bin[i] = bin[i + 1] ^ sync[DEST_SYNC_FF-1][i];
+  end
+  always_ff @(posedge dest_clk) bin_r <= bin;
+  assign dest_out_bin = (REG_OUTPUT != 0) ? bin_r : bin;
+endmodule
+
+module xpm_cdc_async_rst #(
+  parameter integer DEST_SYNC_FF    = 4,
+  parameter integer INIT_SYNC_FF    = 0,
+  parameter integer RST_ACTIVE_HIGH = 0
+) (
+  input  wire src_arst,
+  input  wire dest_clk,
+  output wire dest_arst
+);
+  // asserts at once, releases after DEST_SYNC_FF dest_clk edges
+  localparam logic ON = (RST_ACTIVE_HIGH != 0);
+  logic [DEST_SYNC_FF-1:0] sync = {DEST_SYNC_FF{ON}};
+  always_ff @(posedge dest_clk or posedge (src_arst == ON)) begin
+    if (src_arst == ON) sync <= {DEST_SYNC_FF{ON}};
+    else sync <= {sync[DEST_SYNC_FF-2:0], ~ON};
+  end
+  assign dest_arst = sync[DEST_SYNC_FF-1];
+endmodule
