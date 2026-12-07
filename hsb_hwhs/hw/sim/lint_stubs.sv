@@ -227,7 +227,7 @@ module platform_wrapper (
 endmodule
 
 (* blackbox *)
-module mrmac_0_core_support_wrapper (
+module mrmac_0_exdes_support_wrapper (
   input wire s_axi_aclk,
   input wire s_axi_aresetn,
   input wire [31:0] s_axi_awaddr,
@@ -246,8 +246,8 @@ module mrmac_0_core_support_wrapper (
   output wire [1:0] s_axi_rresp,
   output wire s_axi_rvalid,
   input wire s_axi_rready,
-  input wire CLK_IN_D_clk_p,
-  input wire CLK_IN_D_clk_n,
+  input wire ref_clk_p_0,
+  input wire ref_clk_n_0,
   input wire [3:0] gt_rxp_in_0,
   input wire [3:0] gt_rxn_in_0,
   output wire [3:0] gt_txp_out_0,
@@ -326,15 +326,6 @@ module mrmac_0_core_support_wrapper (
   input wire tx_axis_tvalid_0,
   input wire tx_axis_tlast_0,
   output wire tx_axis_tready_0,
-  input wire tx_axis_tvalid_1,
-  input wire tx_axis_tvalid_2,
-  input wire tx_axis_tvalid_3,
-  input wire tx_axis_tlast_1,
-  input wire tx_axis_tlast_2,
-  input wire tx_axis_tlast_3,
-  output wire tx_axis_tready_1,
-  output wire tx_axis_tready_2,
-  output wire tx_axis_tready_3,
   output wire [63:0] rx_axis_tdata0,
   output wire [63:0] rx_axis_tdata1,
   output wire [63:0] rx_axis_tdata2,
@@ -345,12 +336,6 @@ module mrmac_0_core_support_wrapper (
   output wire [10:0] rx_axis_tkeep_user3,
   output wire rx_axis_tvalid_0,
   output wire rx_axis_tlast_0,
-  output wire rx_axis_tvalid_1,
-  output wire rx_axis_tvalid_2,
-  output wire rx_axis_tvalid_3,
-  output wire rx_axis_tlast_1,
-  output wire rx_axis_tlast_2,
-  output wire rx_axis_tlast_3,
   input wire [8:0] ctl_tx_port0_ctl_tx_pause_req,
   input wire ctl_tx_port0_ctl_tx_resend_pause,
   input wire [8:0] ctl_tx_port0_ctl_tx_pause_enable,
