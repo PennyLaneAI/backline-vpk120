@@ -28,10 +28,11 @@ for {set i 0} {$i < $::argc} {incr i} {
     }
 }
 
-set proj_name backline_hsb
-set part      xcvp1202-vsva2785-2MP-e-S
-set hif_hz    [expr {round($hif_mhz * 1000000.0)}]
-set build_id  [scan [clock format [clock seconds] -format %y%m%d%H] %x]
+set proj_name  backline_hsb
+set part       xcvp1202-vsva2785-2MP-e-S
+set board_part xilinx.com:vpk120:part0:1.2
+set hif_hz     [expr {round($hif_mhz * 1000000.0)}]
+set build_id   [scan [clock format [clock seconds] -format %y%m%d%H] %x]
 
 if {![file exists [file join $amd_hw vpk120m_ernic_ref_design.tcl]]} {
     error "missing AMD reference design file $amd_hw/vpk120m_ernic_ref_design.tcl (run scripts/unpack-amd.sh)"
@@ -42,10 +43,16 @@ puts "INFO: repo=$repo amd=$amd_hw out=$out_dir hif=${hif_mhz} MHz build_id=[for
 # Generate the vendor example in the build tree. Import only its MAC/GT
 # support BD below, not its example top, traffic generator, CIPS or XDCs.
 # Vivado can import a BD from a sibling project, not from a nested project.
+# MRMAC is on Low Latency mode: it hands frames to us 32 bytes per clock on
+# its own 644.53 MHz clock, instead of 48 bytes per clock on a separate
+# 390.625 MHz clock. That skips a CDC inside MRMAC. MRMAC's data bus
+# is made of 64-bit lanes: this mode uses lanes 0-3, the old one used 0-5.
+# Narrow interface: MRMAC and the transceivers exchange 40 bits per lane
+# on the 644.53 MHz clock, instead of 80 bits on half-rate clocks.
 set example_dir [file join $out_dir mrmac_example]
 create_project mrmac_seed [file join $example_dir seed] -part $part -force
-set_property board_part xilinx.com:vpk120:part0:1.2 [current_project]
-create_ip -vlnv [get_ipdefs xilinx.com:ip:mrmac:*] -module_name mrmac_0
+set_property board_part $board_part [current_project]
+create_ip -vlnv xilinx.com:ip:mrmac:3.0 -module_name mrmac_0
 set mac [get_ips mrmac_0]
 # Newer catalogs default to gtwiz_versal; this design uses gt_quad_base.
 if {[llength [list_property $mac CONFIG.MRMAC_IS_GT_WIZ_OLD]] &&
@@ -71,7 +78,7 @@ close_project
 #################################################
 create_project $proj_name [file join $out_dir $proj_name] -part $part -force
 set obj [current_project]
-set_property -name "board_part"                     -value "xilinx.com:vpk120:part0:1.2"  -objects $obj
+set_property -name "board_part"                     -value $board_part                    -objects $obj
 set_property -name "default_lib"                    -value "xil_defaultlib"               -objects $obj
 set_property -name "enable_vhdl_2008"               -value "1"                            -objects $obj
 set_property -name "ip_cache_permissions"           -value "read write"                   -objects $obj
@@ -121,6 +128,7 @@ file delete -force $example_dir
 open_bd_design [get_files mrmac_0_exdes_support.bd]
 # The example uses 0xA4090000; keep the address used by platform.tcl and mrmac-up.
 set_property offset 0xA4040000 [get_bd_addr_segs s_axi/SEG_mrmac_0_core_Reg]
+set_property CONFIG.FREQ_HZ 156250000 [get_bd_ports {ref_clk_p_0 ref_clk_n_0}]
 validate_bd_design
 save_bd_design
 close_bd_design mrmac_0_exdes_support
