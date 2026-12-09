@@ -304,6 +304,12 @@ int hwhs_hsb_configure(struct hwhs *h, const struct hwhs_dp *dp)
         return -1;
     }
 
+    if (dp->packet_pages == 0 || dp->packet_pages > HWHS_MAX_PACKET_PAGES) {
+        fprintf(stderr, "hwhs: %u-page packets (1 to %u)\n", dp->packet_pages,
+                HWHS_MAX_PACKET_PAGES);
+        return -1;
+    }
+
     if (dp->op == HSB_HS_OP_SEND && dp->frame_bytes % 64) {
         /* HSB's 32 B frame path has no room for a SEND's header */
         fprintf(stderr, "hwhs: op %u with %u-byte frames (SEND needs a multiple of 64)\n", dp->op,
@@ -321,7 +327,7 @@ int hwhs_hsb_configure(struct hwhs *h, const struct hwhs_dp *dp)
     if (hwhs_ecb_read(h, hif + HSB_DP_VP_MASK, &v)) return -1;
     ECB_WR(hif + HSB_DP_VP_MASK, v & ~1u);
 
-    ECB_WR(hif + HSB_DP_PACKET_SIZE, 8);                  /* 8 x 128 B: one packet per message */
+    ECB_WR(hif + HSB_DP_PACKET_SIZE, dp->packet_pages);
     ECB_WR(hif + HSB_DP_PACKET_UDP_PORT, HSB_DATA_SOURCE_UDP_PORT);
     ECB_WR(vp + HSB_DP_BUFFER_LENGTH, dp->frame_bytes);
     ECB_WR(vp + HSB_DP_HOST_MAC_LOW, ((uint32_t)dp->host_mac[2] << 24) | ((uint32_t)dp->host_mac[3] << 16) |
@@ -356,6 +362,27 @@ int hwhs_hsb_stop(struct hwhs *h)
     uint32_t v;
     if (hwhs_ecb_read(h, HSB_HIF(0) + HSB_DP_VP_MASK, &v)) return -1;
     return hwhs_ecb_write(h, HSB_HIF(0) + HSB_DP_VP_MASK, v & ~1u);
+}
+
+int hwhs_hsb_data_gen_start(struct hwhs *h, uint32_t rate)
+{
+    const uint32_t dg = HSB_DATA_GEN(0);
+
+    if (rate == 0 || rate > 0xFFFF) {
+        fprintf(stderr, "hwhs: data_gen rate %u (1 to 65535)\n", rate);
+        return -1;
+    }
+    /* the generator starts on the 0 -> 1 edge of ON */
+    ECB_WR(dg + HSB_DG_ENA, 0);
+    ECB_WR(dg + HSB_DG_MODE, HSB_DG_MODE_COUNTER);
+    ECB_WR(dg + HSB_DG_RATE, rate);
+    ECB_WR(dg + HSB_DG_ENA, HSB_DG_ON | HSB_DG_CONTINUOUS);
+    return 0;
+}
+
+int hwhs_hsb_data_gen_stop(struct hwhs *h)
+{
+    return hwhs_ecb_write(h, HSB_DATA_GEN(0) + HSB_DG_ENA, 0);
 }
 
 /* ------------------------------------------------------------------------------------ */

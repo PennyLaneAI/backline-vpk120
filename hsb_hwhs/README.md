@@ -319,6 +319,25 @@ hsbctl run -L -n 10000
 Other commands: `hsbctl reg <off> [val]`, `hsbctl ecb-rd|ecb-wr <addr> [val]` (any HSB register),
 `hsbctl hsb-reset`, `hsbctl trace <file>`.
 
+## Stream the Data Generator
+
+`hsbctl stream` feeds sensor-RX 0 from HSB's data generator instead of the hwhs engine.
+In this mode, HSB writes each frame into one ring slot as UC WRITEs; the last
+packet of the frame is a WRITE_WITH_IMM with `imm = {psn[19:0], slot[11:0]}`, and there is no
+metadata packet. `hsb-echo -I` takes the stream, checks the generator's counter, and prints the
+rate and any lost frames.
+
+```bash
+# coprocessor host: 256 slots of 64 KB, one frame per slot
+sudo host/hsb-echo/hsb-echo -d mlx5_1 -c 4 -I -s 256 -z 65536
+# board: 10 s, as fast as the link goes; -r <Gb/s> slows the generator, -k <pages> sets the packet
+hsbctl stream -H <coprocessor mgmt ip> -s 10
+```
+
+Packets are 8 pages (1 KB) by default, which fits RoCE's 1024 B path MTU at a netdev MTU of 1500.
+11 pages (1408 B) need a larger MTU on the host's port. The next `hsbctl run` resets HSB and gives
+sensor-RX 0 back to hwhs.
+
 ## Run a CUQR Session
 
 `hsbctl` and `hsb-echo` also speak cudaq-realtime's RPC frames (CUQR), so the board can run
