@@ -325,7 +325,7 @@ int main(int argc, char **argv)
     hi.ring_slots = RING_SLOTS;
     hi.ip = host_ip;
     for (int i = 0; i < 6; i++) hi.mac[i] = (uint8_t)m[i];
-    hi.imm = (uint16_t)imm;
+    hi.op = imm ? HSB_HS_OP_WRITE_IMM : HSB_HS_OP_WRITE;
     struct hsb_hs_fpga fo;
     if (write_full(fd, &hi, sizeof(hi)) || read_full(fd, &fo, sizeof(fo)) ||
         fo.magic != HSB_HS_MAGIC || fo.version != HSB_HS_VERSION) {

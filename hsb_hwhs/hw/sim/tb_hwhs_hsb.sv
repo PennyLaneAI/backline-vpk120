@@ -7,7 +7,11 @@
 //                                   \--ECB mailbox--> host port 1
 //   coprocessor model  <--host port 0 (RoCE UC)-->  HOLOLINK_top
 //
-// Run with hw/sim/run.sh.
+// +plain_write  requests are UC WRITE_ONLY (patches/0001)
+// +send         requests are UC SEND_ONLY (patches/0009)
+// +loopback     host port 0 TX feeds its own RX: HSB sends SENDs to itself, no coprocessor
+//
+// The coprocessor model checks the ICRC of every RoCE frame HSB sends. Run with hw/sim/run.sh.
 
 `timescale 1ps / 1ps
 `include "HOLOLINK_def.svh"
@@ -30,7 +34,13 @@ module tb_hwhs_hsb;
   always @(posedge hif_clk) cyc <= cyc + 1;
 
   bit plain_write = 1'b0; // +plain_write: requests come as UC WRITE_ONLY (0x2A),
-  initial plain_write = $test$plusargs("plain_write");
+  bit send_mode   = 1'b0; // +send: as UC SEND_ONLY (0x24)
+  bit loopback    = 1'b0; // +loopback: SENDs from HSB to itself
+  initial begin
+    plain_write = $test$plusargs("plain_write");
+    loopback    = $test$plusargs("loopback");
+    send_mode   = $test$plusargs("send") || loopback;
+  end
 
   logic sys_rst = 1'b1;
   logic hwhs_rstn = 1'b0;
@@ -88,6 +98,13 @@ module tb_hwhs_hsb;
 
   logic hsb_init_done;
 
+  logic         m_rx_tvalid, m_rx_tlast;   // the coprocessor model's frames
+  logic [511:0] m_rx_tdata;
+  logic [63:0]  m_rx_tkeep;
+  assign hif_rx_tvalid[0] = loopback ? hif_tx_tvalid[0] : m_rx_tvalid;
+  assign hif_rx_tlast[0]  = loopback ? hif_tx_tlast[0]  : m_rx_tlast;
+  assign hif_rx_tdata[0]  = loopback ? hif_tx_tdata[0]  : m_rx_tdata;
+  assign hif_rx_tkeep[0]  = loopback ? hif_tx_tkeep[0]  : m_rx_tkeep;
   assign hif_rx_tuser[0] = '0;
   assign hif_rx_tuser[1] = '0;
   assign hif_tx_tready   = '1;
@@ -439,6 +456,21 @@ module tb_hwhs_hsb;
     return {txf[o], txf[o + 1], txf[o + 2], txf[o + 3]};
   endfunction
 
+  // RoCE v2 ICRC of txf[0 .. n-1]: CRC-32 over 8 bytes of 1s (for the LRH) and the frame from the
+  // IPv4 header on, with IPv4 TOS, TTL and checksum, the UDP checksum and BTH byte 4 set to 1s
+  function automatic logic [31:0] icrc(input int n);
+    logic [31:0] c = 32'hFFFF_FFFF;
+    logic [7:0]  b;
+    for (int i = 6; i < n; i++) begin               // bytes 6..13 stand in for the LRH
+      b = (i < 14 || i == 15 || i == 22 || i == 24 || i == 25 || i == 40 || i == 41 || i == 46)
+          ? 8'hFF : txf[i];
+      c = c ^ {24'h0, b};
+      for (int j = 0; j < 8; j++) c = c[0] ? (c >> 1) ^ 32'hEDB8_8320 : c >> 1;
+    end
+    return ~c;
+  endfunction
+  int n_icrc = 0;
+
   always @(negedge hif_clk) begin
     if (hif_tx_tvalid[0] && hif_tx_tready[0]) begin
       if (txn == 0) t_tx_first = cyc;
@@ -446,25 +478,41 @@ module tb_hwhs_hsb;
         if (hif_tx_tkeep[0][k]) begin txf[txn] = hif_tx_tdata[0][8 * k +: 8]; txn++; end
       if (hif_tx_tlast[0]) begin
         t_tx_last = cyc;
-        // UC RDMA WRITE_ONLY_WITH_IMM, or WRITE_ONLY with +plain_write
+        if ({txf[12], txf[13]} == 16'h0800 && txf[23] == 8'h11 && {txf[36], txf[37]} == 16'd4791) begin
+          automatic logic [31:0] ic = icrc(txn - 4);
+          n_icrc++;
+          if ({txf[txn - 1], txf[txn - 2], txf[txn - 3], txf[txn - 4]} != ic) begin
+            errors++;
+            $display("  FAIL: ICRC of a %0d-byte frame (opcode 0x%02x): 0x%02x%02x%02x%02x, expected 0x%08x",
+                     txn, txf[42], txf[txn - 1], txf[txn - 2], txf[txn - 3], txf[txn - 4], ic);
+          end
+        end
+        // UC RDMA WRITE_ONLY_WITH_IMM, WRITE_ONLY with +plain_write, SEND_ONLY with +send
         if ({txf[12], txf[13]} == 16'h0800 && txf[23] == 8'h11 && {txf[36], txf[37]} == 16'd4791 &&
-            txf[42] == (plain_write ? 8'h2A : 8'h2B)) begin
-          automatic int          po   = plain_write ? 70 : 74;   // payload offset: no ImmDt
+            txf[42] == (send_mode ? 8'h24 : plain_write ? 8'h2A : 8'h2B)) begin
+          automatic int          po   = send_mode ? 54 : plain_write ? 70 : 74;   // payload offset
           automatic logic [23:0] qpn  = {txf[47], txf[48], txf[49]};
           automatic logic [63:0] va   = {be32(54), be32(58)};
           automatic logic [31:0] rkey = be32(62);
           automatic logic [31:0] dlen = be32(66);
           automatic logic [31:0] imm  = be32(70);
-          automatic int          slot = plain_write ? int'(va / 128) : int'(imm[11:0]);
+          automatic logic [15:0] ilen = {txf[16], txf[17]};
+          automatic logic [15:0] ulen = {txf[38], txf[39]};
+          automatic int          slot = send_mode   ? n_writes % SLOTS :     // the n-th receive
+                                        plain_write ? int'(va / 128) : int'(imm[11:0]);
           n_writes++;
-          if (qpn != HOST_QPN || rkey != HOST_RKEY || dlen != 64 || va != 64'(slot * 128) ||
-              txn != po + 64 + 4) begin
+          if (send_mode ? (qpn != (loopback ? 24'd2 : HOST_QPN) || ilen != 16'(txn - 14) ||
+                           ulen != 16'(txn - 34) || txn != po + 64 + 4)
+                        : (qpn != HOST_QPN || rkey != HOST_RKEY || dlen != 64 || va != 64'(slot * 128) ||
+                           txn != po + 64 + 4)) begin
             errors++;
-            $display("  FAIL: request frame: qpn 0x%06x rkey 0x%08x len %0d va 0x%0x slot %0d bytes %0d",
-                     qpn, rkey, dlen, va, slot, txn);
+            $display("  FAIL: request frame: qpn 0x%06x rkey 0x%08x len %0d va 0x%0x slot %0d bytes %0d ip %0d udp %0d",
+                     qpn, rkey, dlen, va, slot, txn, ilen, ulen);
           end
           for (int i = 0; i < 64; i++) host_ring[slot * 128 + i] = txf[po + i];
-          if (drop_next > 0) begin
+          if (loopback) begin
+            // HSB answers itself
+          end else if (drop_next > 0) begin
             drop_next--;
           end else begin
             automatic logic [127:0] pay = '0;
@@ -521,7 +569,7 @@ module tb_hwhs_hsb;
   initial begin
     automatic bit gapped = 0;
     automatic int idle = 0;
-    hif_rx_tvalid[0] = 1'b0; hif_rx_tlast[0] = 1'b0; hif_rx_tdata[0] = '0; hif_rx_tkeep[0] = '0;
+    m_rx_tvalid = 1'b0; m_rx_tlast = 1'b0; m_rx_tdata = '0; m_rx_tkeep = '0;
     forever begin
       @(negedge hif_clk);
       if (rxpos == 0) begin
@@ -538,7 +586,7 @@ module tb_hwhs_hsb;
           end
       end
       if (idle > 0) begin                   // gap inside the frame
-        hif_rx_tvalid[0] = 1'b0;
+        m_rx_tvalid = 1'b0;
         idle--;
       end else if (rxpos > 0) begin
         automatic int           b = rxpos - 1;
@@ -546,15 +594,15 @@ module tb_hwhs_hsb;
         automatic logic [63:0]  k = '0;
         for (int i = 0; i < 64; i++)
           if (b * 64 + i < rxn) begin d[8 * i +: 8] = rxf[b * 64 + i]; k[i] = 1'b1; end
-        hif_rx_tvalid[0] = 1'b1;
-        hif_rx_tdata[0]  = d;
-        hif_rx_tkeep[0]  = k;
-        hif_rx_tlast[0]  = ((b + 1) * 64 >= rxn);
+        m_rx_tvalid = 1'b1;
+        m_rx_tdata  = d;
+        m_rx_tkeep  = k;
+        m_rx_tlast  = ((b + 1) * 64 >= rxn);
         rxpos = ((b + 1) * 64 >= rxn) ? 0 : rxpos + 1;
         if (gapped && rxpos > 0) idle = 3;
       end else begin
-        hif_rx_tvalid[0] = 1'b0;
-        hif_rx_tlast[0]  = 1'b0;
+        m_rx_tvalid = 1'b0;
+        m_rx_tlast  = 1'b0;
       end
     end
   end
@@ -606,6 +654,43 @@ module tb_hwhs_hsb;
     end
   endtask
 
+  // +loopback: round trips through HSB alone
+  task automatic run_loopback();
+    $display("-- loopback: sw-loop rounds, HSB answers its own SEND");
+    wr(16'h030, 32'd5000);
+    for (int i = 0; i < 4; i++) begin
+      logic [31:0]  st, st2, idx, rtt, to0, to1, seq;
+      logic [511:0] rep;
+      rd(16'h008, idx);
+      rd(16'h048, to0);
+      rd(16'h004, st);
+      slot_write(int'(idx), request(i));
+      wr(16'h000, 32'h1);
+      do rd(16'h004, st2); while (st2[31:24] == st[31:24]);
+      rd(16'h048, to1);
+      rd(16'h038, rtt);
+      rd(16'h018, seq);
+      reply_read(int'(idx), rep);
+      check(to1 == to0, $sformatf("loopback round %0d: timeout", i));
+      check(rep[127:0] == {seq, request(i)[95:0]}, $sformatf("loopback round %0d: the request comes back", i));
+      $display("  loopback round %0d: seq %0d RTT %0d cycles | HSB TX %0d | HSB RX %0d", i, seq, rtt,
+               t_tx_last - t_sif_rx, t_sif_tx - t_tx_first);
+    end
+  endtask
+
+  // The checks every run ends with
+  task automatic finish_test();
+    $display("ICRC checked on %0d frames", n_icrc);
+    check(n_icrc >= n_writes && n_writes > 0, "every request frame's ICRC checked");
+
+    if (errors == 0) begin
+      $display("PASS");
+      $finish;
+    end else begin
+      $fatal(1, "FAILED: %0d check(s)", errors);
+    end
+  endtask
+
   initial begin
     logic [31:0] v;
     logic [511:0] beat;
@@ -637,12 +722,13 @@ module tb_hwhs_hsb;
     ecb_wr(32'h0200_0304, 32'd8);
     ecb_wr(32'h0200_0308, 32'd12288);
     ecb_wr(32'h0000_1018, 32'd64);
-    ecb_wr(32'h0000_1020, HOST_MAC[31:0]);
-    ecb_wr(32'h0000_1024, {16'h0, HOST_MAC[47:32]});
-    ecb_wr(32'h0000_1028, HOST_IP);
-    ecb_wr(32'h0000_102C, 32'd4791 | (32'd1 << 16) | (32'(plain_write) << 17));
+    // loopback: the "host" is HSB host port 0, the QP its sensor-TX port 0
+    ecb_wr(32'h0000_1020, loopback ? HSB_MAC0[31:0] : HOST_MAC[31:0]);
+    ecb_wr(32'h0000_1024, {16'h0, loopback ? HSB_MAC0[47:32] : HOST_MAC[47:32]});
+    ecb_wr(32'h0000_1028, loopback ? HSB_IP0 : HOST_IP);
+    ecb_wr(32'h0000_102C, 32'd4791 | (32'd1 << 16) | (32'(plain_write) << 17) | (32'(send_mode) << 18));
     ecb_wr(32'h0000_1034, 32'h0);
-    ecb_wr(32'h0000_1000, {8'h0, HOST_QPN});
+    ecb_wr(32'h0000_1000, {8'h0, loopback ? 24'd2 : HOST_QPN});
     ecb_wr(32'h0000_1004, HOST_RKEY);
     ecb_wr(32'h0000_1008, 32'h0);
     ecb_wr(32'h0000_100C, 32'h0);
@@ -655,11 +741,16 @@ module tb_hwhs_hsb;
     ecb_rd(32'h0200_030C, v);
     ecb_wr(32'h0200_030C, v | 32'h1);
     ecb_rd(32'h0000_1000, v);
-    check(v[23:0] == HOST_QPN, "DP_QP read back");
+    check(v[23:0] == (loopback ? 24'd2 : HOST_QPN), "DP_QP read back");
     rd(16'h090, v);
     $display("  mailbox: kept %0d frames, dropped %0d (BOOTP etc.), coprocessor saw %0d non-RoCE frames", v,
              u_hwhs.u_ecb.drop_cnt, n_other);
     check(u_hwhs.u_ecb.drop_cnt >= 1, "the mailbox dropped HSB's port-1 BOOTP");
+
+    if (loopback) begin
+      run_loopback();
+      finish_test();
+    end
 
     $display("-- sw-loop rounds");
     wr(16'h030, 32'd5000);         // REPLY_TO: 20 us
@@ -727,12 +818,7 @@ module tb_hwhs_hsb;
       check(t0w[15:0] != 0 && t0w[31:16] != 0 && t1w[15:0] != 0, "trace entries recorded");
     end
 
-    if (errors == 0) begin
-      $display("PASS");
-      $finish;
-    end else begin
-      $fatal(1, "FAILED: %0d check(s)", errors);
-    end
+    finish_test();
   end
 
   initial begin

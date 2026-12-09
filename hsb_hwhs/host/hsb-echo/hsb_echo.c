@@ -4,18 +4,20 @@
  * hsb-echo - CPU coprocessor test peer for backline-hsb.
  *
  * HSB writes each request into a ring here as a UC RDMA WRITE (the bitstream needs
- * patches/0001). hsb-echo answers with a UC SEND of the request's first 16 bytes to QP 2 (HSB
- * sensor-TX 0).
+ * patches/0001), or sends it as a UC SEND with -S (patches/0009). hsb-echo answers with a UC SEND
+ * of the request's first 16 bytes to QP 2 (HSB sensor-TX 0).
  *
  *   hsb-echo -d mlx5_1 [-i ib_port] [-g gid_index] [-p tcp_port] [-s slots] [-z slot_size] [-c cpu]
- *            [-r] [-I] [-f bl16|cuqr]
+ *            [-r] [-I | -S] [-f bl16|cuqr]
  *
  *   -z  slot size in bytes, a multiple of 128 (default 128), as cudaq-realtime's --slot-size
  *   -r  realtime: SCHED_FIFO and /dev/cpu_dma_latency = 0 (needs root)
  *   -I  ask for WRITE_WITH_IMM instead (stock HSB, imm = {psn[19:0], slot[11:0]}), which takes a
  *       receive per request
+ *   -S  ask for SEND instead (patches/0009): one receive per slot, posted in slot order, so
+ *       request n lands in slot n mod slots
  *   -f cuqr  answer cudaq-realtime frames:
- *       implies -I, takes each request on its receive completion, slot = imm & 0xFFF, and replies
+ *       implies -I unless -S, takes each request on its receive completion, and replies
  *       with CUQS; rpc_increment adds 1 to each argument byte, anything else gets status -1
  *
  * Serves one session (common/include/hsb_handshake.h), then exits. The RoCE interface must
@@ -169,6 +171,16 @@ static int reap_send(struct ibv_cq *scq, unsigned *inflight, uint64_t *errors)
     return 1;
 }
 
+/* A receive for a SEND into ring slot `slot`; the ring's MR starts at IOVA 0 */
+static void post_slot_recv(struct ibv_qp *qp, unsigned pitch, uint32_t lkey, uint32_t slot)
+{
+    struct ibv_sge sge = {.addr = (uint64_t)slot * pitch, .length = pitch, .lkey = lkey};
+    struct ibv_recv_wr wr = {.wr_id = slot, .sg_list = &sge, .num_sge = 1}, *bad;
+    if (ibv_post_recv(qp, &wr, &bad)) {
+        die("ibv_post_recv");
+    }
+}
+
 static void post_recvs(struct ibv_qp *qp, unsigned n)
 {
     /* WRITE_WITH_IMM consumes a receive but scatters nothing: zero-SGE receives */
@@ -183,10 +195,11 @@ static void post_recvs(struct ibv_qp *qp, unsigned n)
 int main(int argc, char **argv)
 {
     const char *devname = NULL;
-    int ib_port = 1, gid_index = 3, tcp_port = HSB_HS_PORT, cpu = -1, rt = 0, imm = 0, cuqr = 0, c;
+    int ib_port = 1, gid_index = 3, tcp_port = HSB_HS_PORT, cpu = -1, rt = 0, imm = 0, send = 0;
+    int cuqr = 0, c;
     unsigned slots = 256, pitch = HSB_PAGE;
 
-    while ((c = getopt(argc, argv, "d:i:g:p:s:z:c:rIf:")) != -1) {
+    while ((c = getopt(argc, argv, "d:i:g:p:s:z:c:rISf:")) != -1) {
         switch (c) {
         case 'd':
             devname = optarg;
@@ -215,6 +228,9 @@ int main(int argc, char **argv)
         case 'I':
             imm = 1;
             break;
+        case 'S':
+            send = 1;
+            break;
         case 'f':
             if (strcmp(optarg, "bl16") && strcmp(optarg, "cuqr")) {
                 fprintf(stderr, "hsb-echo: -f bl16 or -f cuqr\n");
@@ -224,13 +240,18 @@ int main(int argc, char **argv)
             break;
         default:
             fprintf(stderr, "usage: hsb-echo -d <ibdev> [-i ib_port] [-g gid_index] [-p tcp_port] "
-                            "[-s slots] [-z slot_size] [-c cpu] [-r] [-I] [-f bl16|cuqr]\n");
+                            "[-s slots] [-z slot_size] [-c cpu] [-r] [-I | -S] [-f bl16|cuqr]\n");
             return 2;
         }
     }
-    if (cuqr) {
-        imm = 1; /* only a WRITE_WITH_IMM tells which slot a CUQR request is in */
+    if (cuqr && !send) {
+        imm = 1; /* a WRITE_WITH_IMM or a SEND's receive tells which slot a CUQR request is in */
     }
+    if (imm && send) {
+        fprintf(stderr, "hsb-echo: -I or -S, imm and send cannot be used together\n");
+        return 2;
+    }
+    const int rq = imm || send; /* the requests take receives */
     if (!devname || slots == 0 || slots > 4096 || pitch == 0 || pitch % HSB_PAGE) {
         fprintf(stderr, "hsb-echo: -d <ibdev> is required; slots must be 1..4096 and the pitch a "
                         "multiple of %u\n",
@@ -314,7 +335,7 @@ int main(int argc, char **argv)
 
     /* ---- PD, CQs, UC QP, ring at IOVA 0 --------------------------------------------- */
     struct ibv_pd *pd = ibv_alloc_pd(ctx);
-    const unsigned recvs = imm ? MAX_RECV : 1; /* only a WRITE_WITH_IMM takes a receive */
+    const unsigned recvs = imm ? MAX_RECV : send ? slots : 1; /* a plain WRITE takes none */
     struct ibv_cq *rcq = ibv_create_cq(ctx, (int)recvs * 2, NULL, NULL, 0);
     struct ibv_cq *scq = ibv_create_cq(ctx, MAX_SEND * 2, NULL, NULL, 0);
     if (!pd || !rcq || !scq) {
@@ -360,6 +381,9 @@ int main(int argc, char **argv)
     if (imm) {
         post_recvs(qp, MAX_RECV);
     }
+    for (uint32_t s = 0; send && s < slots; s++) {
+        post_slot_recv(qp, pitch, mr->lkey, s);
+    }
 
     /* ---- handshake ------------------------------------------------------------------ */
     int ls = socket(AF_INET, SOCK_STREAM, 0), one = 1;
@@ -390,7 +414,7 @@ int main(int argc, char **argv)
         .ring_pitch = pitch,
         .ring_slots = slots,
         .ip = host_ip,
-        .imm = (uint16_t)imm,
+        .op = send ? HSB_HS_OP_SEND : imm ? HSB_HS_OP_WRITE_IMM : HSB_HS_OP_WRITE,
         .frame = cuqr ? HSB_HS_FRAME_CUQR : HSB_HS_FRAME_BL16,
     };
     for (int i = 0; i < 6; i++) {
@@ -485,21 +509,24 @@ int main(int argc, char **argv)
             cpu_relax();
         }
 
-        /* Receive completions, one per WRITE_WITH_IMM: due after each reply */
-        if (imm && (cuqr || recvd < served || (spin & 0x1FFF) == 0)) {
+        /* Receive completions, one per WRITE_WITH_IMM or SEND: due after each reply */
+        if (rq && (cuqr || recvd < served || (spin & 0x1FFF) == 0)) {
             int n = ibv_poll_cq(rcq, 16, wc);
             if (n < 0) {
                 die("ibv_poll_cq");
             }
             for (int i = 0; i < n; i++) {
-                if (wc[i].status != IBV_WC_SUCCESS || wc[i].opcode != IBV_WC_RECV_RDMA_WITH_IMM) {
+                /* the slot this request is in */
+                uint32_t s =
+                    send ? (uint32_t)wc[i].wr_id : (ntohl(wc[i].imm_data) & 0xFFFu) % slots;
+                if (wc[i].status != IBV_WC_SUCCESS ||
+                    wc[i].opcode != (send ? IBV_WC_RECV : IBV_WC_RECV_RDMA_WITH_IMM)) {
                     fprintf(stderr, "hsb-echo: receive completion status %s opcode %d\n",
                             ibv_wc_status_str(wc[i].status), wc[i].opcode);
                     errors++;
                 }
                 else if (cuqr) {
                     /* the request is in memory once its completion is seen */
-                    uint32_t s = (ntohl(wc[i].imm_data) & 0xFFFu) % slots;
                     int sig = (served + 1) % SIGNAL_EVERY == 0;
                     while (inflight >= MAX_SEND) {
                         reap_send(scq, &inflight, &errors);
@@ -512,10 +539,18 @@ int main(int argc, char **argv)
                     served++;
                 }
                 else if (++recvd > served && seq_at(ring, pitch, slot, fo.seq_off) != expect) {
-                    slot = (ntohl(wc[i].imm_data) & 0xFFFu) % slots;
+                    slot = s;
                     expect = seq_at(ring, pitch, slot, fo.seq_off);
                 }
-                post_recvs(qp, 1);
+                if (wc[i].status != IBV_WC_SUCCESS) {
+                    /* the QP is in error: a new receive would only flush */
+                }
+                else if (send) {
+                    post_slot_recv(qp, pitch, mr->lkey, s);
+                }
+                else {
+                    post_recvs(qp, 1);
+                }
             }
         }
         if (inflight >= SIGNAL_EVERY) {

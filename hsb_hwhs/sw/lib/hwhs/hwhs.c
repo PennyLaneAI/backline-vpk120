@@ -298,6 +298,19 @@ int hwhs_hsb_configure(struct hwhs *h, const struct hwhs_dp *dp)
         fprintf(stderr, "hwhs: bad ring (pitch %u, slots %u)\n", dp->ring_pitch, dp->ring_slots);
         return -1;
     }
+
+    if (dp->op >= HSB_HS_OP_END) {
+        fprintf(stderr, "hwhs: op %u is not valid\n", dp->op);
+        return -1;
+    }
+
+    if (dp->op == HSB_HS_OP_SEND && dp->frame_bytes % 64) {
+        /* HSB's 32 B frame path has no room for a SEND's header */
+        fprintf(stderr, "hwhs: op %u with %u-byte frames (SEND needs a multiple of 64)\n", dp->op,
+                dp->frame_bytes);
+        return -1;
+    }
+
     if (hwhs_ecb_read(h, HSB_IP_VERSION, &v)) return -1;
     if ((v & 0xFFFF) < HSB_IP_VERSION_MIN) {
         fprintf(stderr, "hwhs: HSB IP version 0x%04x < 0x%04x\n", v & 0xFFFF, HSB_IP_VERSION_MIN);
@@ -315,7 +328,9 @@ int hwhs_hsb_configure(struct hwhs *h, const struct hwhs_dp *dp)
                                      ((uint32_t)dp->host_mac[4] << 8) | dp->host_mac[5]);
     ECB_WR(vp + HSB_DP_HOST_MAC_HIGH, ((uint32_t)dp->host_mac[0] << 8) | dp->host_mac[1]);
     ECB_WR(vp + HSB_DP_HOST_IP, dp->host_ip);
-    ECB_WR(vp + HSB_DP_HOST_UDP_PORT, HSB_ROCE_UDP_PORT | HSB_MD_DISABLE | (dp->imm ? 0 : HSB_IMM_DISABLE));
+    ECB_WR(vp + HSB_DP_HOST_UDP_PORT, HSB_ROCE_UDP_PORT | HSB_MD_DISABLE |
+                                      (dp->op == HSB_HS_OP_WRITE ? HSB_IMM_DISABLE : 0) |
+                                      (dp->op == HSB_HS_OP_SEND ? HSB_SEND_ENABLE : 0));
     ECB_WR(vp + HSB_DP_VLAN, 0);
     ECB_WR(vp + HSB_DP_QP, dp->qpn & 0xFFFFFF);
     ECB_WR(vp + HSB_DP_RKEY, dp->rkey);
