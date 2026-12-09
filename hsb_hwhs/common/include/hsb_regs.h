@@ -61,8 +61,10 @@
 #define HSB_DG_ENA                0x04u        /* [0] on, in place of the sensor; [1] continuous */
 #define HSB_DG_MODE               0x08u        /* 0 PRBS, 1 counter */
 #define HSB_DG_RATE               0x10u        /* [15:0] beats per hif cycle, in 1/65536 */
+#define HSB_DG_SEED               0x24u        /* PRBS seed, taken when ON rises; 0 gives a constant */
 #define HSB_DG_ON                 (1u << 0)
 #define HSB_DG_CONTINUOUS         (1u << 1)    /* no tlast: frames end at DP_BUFFER_LENGTH */
+#define HSB_DG_MODE_PRBS          0u           /* a PRBS-31 value v per 64 B beat, words v, v+1, ... */
 #define HSB_DG_MODE_COUNTER       1u           /* 16-bit words 0, 1, 2, ... */
 
 /* ---- sensor-TX 0 (the reply path) ------------------------------------------ */
