@@ -56,6 +56,10 @@ if [ "$what" = sim ] || [ "$what" = all ]; then
     "$OUT/obj_tb/tb_hwhs_hsb"
     echo "== run tb_hwhs_hsb +plain_write"
     "$OUT/obj_tb/tb_hwhs_hsb" +plain_write
+    echo "== run tb_hwhs_hsb +send"
+    "$OUT/obj_tb/tb_hwhs_hsb" +send
+    echo "== run tb_hwhs_hsb +loopback"
+    "$OUT/obj_tb/tb_hwhs_hsb" +loopback
 
     echo "== build tb_vp_bypass"
     verilator --binary --timing --assert -j 0 "${WARN[@]}" --top-module tb_vp_bypass -Mdir "$OUT/obj_vp" \

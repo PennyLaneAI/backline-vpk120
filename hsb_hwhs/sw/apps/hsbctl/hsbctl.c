@@ -12,6 +12,7 @@
  *              [-t timeout_us] [-F fpga_ip] [-o rtt.csv] [-f bl16|cuqr] [-b arg_len]
  *              [-i function] [-v]
  *                                      session with hsb-echo: handshake, program HSB, run
+ *   hsbctl run -L [...]                HSB sends SENDs to itself (a loopback module on the QSFP)
  *   hsbctl run -f cuqr -E '<endpoint>' -A <rth ip> -M <rth mac> [...]
  *                                      the same against a cudaq-realtime host (no handshake)
  *   hsbctl trace <file> [count]        dump the RTT trace (hif cycles) as text
@@ -98,6 +99,12 @@ static int parse_mac(const char *s, uint8_t mac[6])
         mac[k] = (uint8_t)m[k];
     }
     return 0;
+}
+
+static const char *op_name(uint16_t op)
+{
+    return op == HSB_HS_OP_WRITE ? "WRITE" : op == HSB_HS_OP_WRITE_IMM ? "WRITE_WITH_IMM"
+           : op == HSB_HS_OP_SEND ? "SEND" : "unknown";
 }
 
 static int cmd_status(struct hwhs *h)
@@ -457,14 +464,14 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
 {
     const char *host = NULL, *csv = NULL, *mode = "sw", *fpga_ip = "192.168.0.2";
     const char *endpoint = NULL, *rth_ip = NULL, *rth_mac = NULL;
-    int port = HSB_HS_PORT, c;
+    int port = HSB_HS_PORT, loopback = 0, c;
     uint32_t rounds = 10000;
     double period_us = 10.0, timeout_us = 1000.0;
     static const uint8_t fpga_mac[6] = HWHS_HSB_MAC0;
     struct frame fr = {.function_id = CUQR_RPC_INCREMENT, .arg_len = 8};
 
     optind = 1;
-    while ((c = getopt(argc, argv, "H:p:n:m:P:t:F:o:f:b:i:vE:A:M:")) != -1) {
+    while ((c = getopt(argc, argv, "H:p:n:m:P:t:F:o:f:b:i:vE:A:M:L")) != -1) {
         switch (c) {
         case 'H':
             host = optarg;
@@ -516,12 +523,19 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
         case 'M':
             rth_mac = optarg;
             break;
+        case 'L':
+            loopback = 1;
+            break;
         default:
             return 2;
         }
     }
-    if (!host && !endpoint) {
-        fprintf(stderr, "run: -H <coprocessor management ip> or -E <endpoint> is required\n");
+    if (!host && !endpoint && !loopback) {
+        fprintf(stderr, "run: -H <coprocessor management ip>, -E <endpoint> or -L is required\n");
+        return 2;
+    }
+    if (loopback && (host || endpoint || fr.cuqr)) {
+        fprintf(stderr, "run: -L runs without a coprocessor, in BL16 frames\n");
         return 2;
     }
     if (endpoint && (!fr.cuqr || !rth_ip || !rth_mac)) {
@@ -548,7 +562,18 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
     }
     struct hwhs_dp dp = {.frame_bytes = FRAME_BYTES};
     int fd = -1;
-    if (endpoint) {
+    if (loopback) {
+        /* HSB is its own peer: SENDs to its host port 0 and its sensor-TX port 0 */
+        static const uint8_t mac0[6] = HWHS_HSB_MAC0;
+        memcpy(dp.host_mac, mac0, 6);
+        dp.host_ip = ntohl(fa.s_addr);
+        dp.qpn = HSB_STX_QPN(0);
+        dp.op = HSB_HS_OP_SEND;
+        dp.ring_pitch = HSB_PAGE_SIZE; /* unused by a SEND */
+        dp.ring_slots = 1;
+        printf("loopback: HSB sends to itself, %s QP %u\n", fpga_ip, dp.qpn);
+    }
+    else if (endpoint) {
         /* cudaq-realtime host: the ring comes from its endpoint, its address from -A and -M */
         char peer_ip[64] = "";
         struct in_addr ra;
@@ -565,7 +590,7 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
             return 2;
         }
         dp.host_ip = ntohl(ra.s_addr);
-        dp.imm = 1;
+        dp.op = HSB_HS_OP_WRITE_IMM;
         printf("cudaq-realtime host: qpn 0x%06x rkey 0x%08x ring %u x %u B @ 0x%" PRIx64
                ", %s %s\n",
                dp.qpn, dp.rkey, dp.ring_slots, dp.ring_pitch, dp.ring_iova, rth_ip, rth_mac);
@@ -616,15 +641,14 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
         printf("coprocessor: qpn 0x%06x rkey 0x%08x ring %u x %u B @ 0x%" PRIx64
                ", %u.%u.%u.%u %s\n",
                hi.qpn, hi.rkey, hi.ring_slots, hi.ring_pitch, hi.ring_iova, hi.ip >> 24,
-               (hi.ip >> 16) & 255, (hi.ip >> 8) & 255, hi.ip & 255,
-               hi.imm ? "WRITE_WITH_IMM" : "WRITE");
+               (hi.ip >> 16) & 255, (hi.ip >> 8) & 255, hi.ip & 255, op_name(hi.op));
         dp.qpn = hi.qpn;
         dp.rkey = hi.rkey;
         dp.ring_iova = hi.ring_iova;
         dp.ring_pitch = hi.ring_pitch;
         dp.ring_slots = hi.ring_slots;
         dp.host_ip = hi.ip;
-        dp.imm = hi.imm;
+        dp.op = hi.op;
         memcpy(dp.host_mac, hi.mac, 6);
     }
     if (fr.cuqr) {
@@ -692,6 +716,7 @@ static void usage(void)
         "                  [-t timeout_us] [-F fpga_ip] [-o rtt.csv] [-f bl16|cuqr] [-b arg_len]\n"
         "                  [-i function] [-v]\n"
         "       hsbctl run -f cuqr -E '<endpoint>' -A <host ip> -M <host mac> [...]\n"
+        "       hsbctl run -L [-n rounds] [-m sw|hw] [-P period_us] [...]\n"
         "       hsbctl trace <file> [count]\n");
 }
 

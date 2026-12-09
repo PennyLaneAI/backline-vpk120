@@ -15,7 +15,7 @@
  *                    <---- hsb_hs_ready ---  the QP is ready
  *   4. reset HSB, program it over ECB from
  *      hsb_hs_host (hwhs_hsb_configure), run rounds
- *      rounds: HSB --UC WRITE (imm=0) or WRITE_WITH_IMM (imm=1)--> ring slot;
+ *      rounds: HSB --UC WRITE, WRITE_WITH_IMM or SEND (op)--> ring slot;
  *      coprocessor --UC SEND--> HSB
  *   5. either side closes the socket to end the session
  *
@@ -34,6 +34,12 @@
 #define HSB_HS_FRAME_BL16 0u
 #define HSB_HS_FRAME_CUQR 2u
 
+/* hsb_hs_host.op: how HSB delivers each request */
+#define HSB_HS_OP_WRITE     0u  /* UC WRITE into the ring (patches/0001) */
+#define HSB_HS_OP_WRITE_IMM 1u  /* UC WRITE_WITH_IMM, imm = {psn[19:0], slot[11:0]}: a receive */
+#define HSB_HS_OP_SEND      2u  /* UC SEND (patches/0009); takes a receive, which places it */
+#define HSB_HS_OP_END       3u  /* END of HSB ops */
+
 /* coprocessor -> controller */
 struct hsb_hs_host {
     uint32_t magic;          /* HSB_HS_MAGIC */
@@ -45,7 +51,7 @@ struct hsb_hs_host {
     uint32_t ring_slots;     /* slots in the ring, <= 4096              -> DP_MAX_BUFF + 1 */
     uint32_t ip;             /* host RoCE IPv4, host byte order         -> DP_HOST_IP */
     uint8_t  mac[6];         /* host RoCE MAC                           -> DP_HOST_MAC_* */
-    uint16_t imm;            /* 1: WRITE_WITH_IMM, 0: plain WRITE */
+    uint16_t op;             /* HSB_HS_OP_* */
     uint32_t frame;          /* HSB_HS_FRAME_BL16 or HSB_HS_FRAME_CUQR */
 };
 _Static_assert(sizeof(struct hsb_hs_host) == 48, "hsb_hs_host layout");

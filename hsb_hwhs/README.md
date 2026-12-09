@@ -20,8 +20,10 @@ One round: the A72 (or `transport_demo`, in hw-loop mode) puts a 64 B request in
 starts the engine. hwhs stamps a sequence number into the request and hands it to HSB sensor-RX 0.
 HSB sends it to the coprocessor as a UC RDMA WRITE into its ring, which needs the bitstream built
 with [`patches/0001`](patches/README.md); stock HSB sends a WRITE_WITH_IMM, which `hsb-echo -I` and
-`hsb-gpu-echo -I` ask for instead. The coprocessor answers with a UC SEND to QP 2. HSB delivers that payload on sensor-TX 0, and hwhs matches the sequence
-number and records the reply and the RTT.
+`hsb-gpu-echo -I` ask for instead. `hsb-echo -S` asks for a UC SEND
+([`patches/0009`](patches/README.md)), which needs no ring address or rkey on the receiving side.
+The coprocessor answers with a UC SEND to QP 2. HSB delivers that payload on sensor-TX 0, and hwhs
+matches the sequence number and records the reply and the RTT.
 
 The A72 configures HSB with ECB packets (UDP 8192). Our mailbox
 injects them into HSB's second host port.
@@ -306,6 +308,13 @@ hsbctl run -H <coprocessor mgmt ip> -m hw -n 100000 -P 10 -o rtt.csv  # hw-loop:
 - prints `RTT (ns) ... min p50 p99 p99.9 max`.
 
 It exits non-zero on any timeout or reply mismatch.
+
+`-L` runs without a coprocessor: HSB sends each request as a SEND to its own port and QP 2. It
+needs a loopback module.
+
+```bash
+hsbctl run -L -n 10000
+```
 
 Other commands: `hsbctl reg <off> [val]`, `hsbctl ecb-rd|ecb-wr <addr> [val]` (any HSB register),
 `hsbctl hsb-reset`, `hsbctl trace <file>`.
