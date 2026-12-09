@@ -20,6 +20,10 @@
  *       implies -I unless -S, takes each request on its receive completion, and replies
  *       with CUQS; rpc_increment adds 1 to each argument byte, anything else gets status -1
  *
+ * With `hsbctl stream` on the board (it asks for 0-byte replies), hsb-echo is a sink instead: it
+ * needs -I, takes one frame per slot of -z bytes, checks HSB's data_gen counter, and prints the
+ * rate and any losses.
+ *
  * Serves one session (common/include/hsb_handshake.h), then exits. The RoCE interface must
  * be in HSB's subnet (HSB host port 0: 192.168.0.2).
  */
@@ -40,9 +44,11 @@
 #include <netinet/in.h>
 #include <sched.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define HSB_PAGE 128u /* HSB's page: slot pitches are multiples of it */
+#define CHECK_STRIDE 1024u /* sink: a counter word checked every 1 KB (each 8+ page packet) */
 #define MAX_RECV 512u
 #define MAX_SEND 64u
 #define SIGNAL_EVERY 32u
@@ -190,6 +196,107 @@ static void post_recvs(struct ibv_qp *qp, unsigned n)
             die("ibv_post_recv");
         }
     }
+}
+
+static double now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+/*
+ * Sink: take the frames HSB streams until the controller hangs up. Each frame fills one ring
+ * slot of `frame_bytes` and ends in a WRITE_WITH_IMM whose imm names the slot. The data is
+ * data_gen's 16-bit counter. One word per CHECK_STRIDE is checked and then overwritten, so a
+ * packet that never arrives shows up the next time round the ring. Returns the problems seen.
+ */
+static uint64_t stream_sink(int fd, struct ibv_qp *qp, struct ibv_cq *rcq, uint8_t *ring,
+                         unsigned slots, unsigned pitch, uint32_t frame_bytes)
+{
+    uint64_t frames = 0, lost = 0, bad = 0, errors = 0, shown = 0, last = 0;
+    uint32_t psn = 0; /* the last frame's PSN, from the imm */
+    uint32_t ppf = 0; /* packets per frame: the PSN step between the first two frames */
+    uint16_t next = 0; /* the counter at the start of the next frame */
+    double t0 = 0.0, t1 = 0.0, tp = 0.0, gap = 0.0;
+    struct ibv_wc wc[16];
+
+    for (uint64_t spin = 1;; spin++) {
+        int n = ibv_poll_cq(rcq, 16, wc);
+        if (n < 0) {
+            die("ibv_poll_cq");
+        }
+        for (int i = 0; i < n; i++) {
+            if (wc[i].status != IBV_WC_SUCCESS || wc[i].opcode != IBV_WC_RECV_RDMA_WITH_IMM) {
+                fprintf(stderr, "hsb-echo: receive completion status %s opcode %d\n",
+                        ibv_wc_status_str(wc[i].status), wc[i].opcode);
+                errors++;
+                continue; /* the QP is in error: a new receive would only flush */
+            }
+            post_recvs(qp, 1);
+            const uint32_t imm = ntohl(wc[i].imm_data);
+            const uint32_t slot = (imm & 0xFFFu) % slots, p = imm >> 12;
+            uint8_t *f = ring + (size_t)slot * pitch;
+            const double t = now_s();
+            uint32_t skipped = 0; /* frames whose WRITE_WITH_IMM never came */
+            if (frames == 0) {
+                /* the first frame sets where the counter is */
+                memcpy(&next, f, sizeof(next));
+                t0 = tp = t;
+            }
+            else {
+                /* the imm holds 20 PSN bits, so a gap of 2^20 packets or more is undercounted */
+                const uint32_t step = (p - psn) & 0xFFFFFu;
+                ppf = ppf ? ppf : step;
+                skipped = step > ppf ? step / ppf - 1 : 0;
+                gap = t - t1 > gap ? t - t1 : gap;
+            }
+            lost += skipped;
+            next = (uint16_t)(next + skipped * (frame_bytes / 2));
+            int ok = 1;
+            for (uint32_t o = 0; o < frame_bytes; o += CHECK_STRIDE) {
+                const uint16_t want = (uint16_t)(next + o / 2), poison = (uint16_t)~want;
+                uint16_t got;
+                memcpy(&got, f + o, sizeof(got));
+                if (got != want && ok && shown++ < 8) {
+                    fprintf(stderr, "hsb-echo: slot %u byte %u: 0x%04x, expected 0x%04x\n", slot,
+                            o, got, want);
+                }
+                ok &= got == want;
+                memcpy(f + o, &poison, sizeof(poison));
+            }
+            bad += !ok;
+            frames++;
+            next = (uint16_t)(next + frame_bytes / 2);
+            psn = p;
+            t1 = t;
+        }
+
+        if ((spin & 0xFFFF) == 0 && frames && t1 - tp >= 1.0) {
+            printf("hsb-echo: %.0f s: %" PRIu64 " frames, %.2f Gb/s, %" PRIu64 " lost, %" PRIu64
+                   " bad\n",
+                   t1 - t0, frames, (double)(frames - last) * frame_bytes * 8 / (t1 - tp) / 1e9,
+                   lost, bad);
+            fflush(stdout);
+            tp = t1;
+            last = frames;
+        }
+        if ((spin & 0xFFFFF) == 0) { /* session over when the controller hangs up */
+            char b;
+            ssize_t r = recv(fd, &b, 1, MSG_DONTWAIT);
+            if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                break;
+            }
+        }
+    }
+
+    const double secs = t1 - t0;
+    printf("hsb-echo: stream: %" PRIu64 " frames of %u B in %.2f s (%.2f Gb/s), %" PRIu64
+           " lost, %" PRIu64 " with bad data, %" PRIu64 " errors, longest gap %.3f ms\n",
+           frames, frame_bytes, secs,
+           secs > 0.0 ? (double)(frames - 1) * frame_bytes * 8 / secs / 1e9 : 0.0, lost, bad,
+           errors, gap * 1e3);
+    return lost + bad + errors;
 }
 
 int main(int argc, char **argv)
@@ -426,7 +533,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "hsb-echo: bad handshake\n");
         return 1;
     }
-    if (fo.reply_bytes == 0 || fo.reply_bytes > 64 || fo.frame_bytes > pitch ||
+    const int sink = fo.reply_bytes == 0; /* hsbctl stream: frames come in, nothing goes back */
+    if (sink && (!imm || cuqr)) {
+        fprintf(stderr, "hsb-echo: the controller streams frames; that needs -I and -f bl16\n");
+        return 1;
+    }
+    if (fo.reply_bytes > 64 || fo.frame_bytes > pitch ||
         (cuqr && fo.reply_bytes < sizeof(struct cuqr_response))) {
         fprintf(stderr, "hsb-echo: controller asks for %u-byte replies / %u-byte frames\n",
                 fo.reply_bytes, fo.frame_bytes);
@@ -466,8 +578,12 @@ int main(int argc, char **argv)
     printf("hsb-echo: session up, replies to %u.%u.%u.%u QP %u, %u-byte frames, %u-byte "
            "replies%s\n",
            fo.ip >> 24, (fo.ip >> 16) & 255, (fo.ip >> 8) & 255, fo.ip & 255, fo.qpn,
-           fo.frame_bytes, fo.reply_bytes, cuqr ? ", CUQR" : "");
+           fo.frame_bytes, fo.reply_bytes, cuqr ? ", CUQR" : sink ? ", stream" : "");
     fflush(stdout);
+
+    if (sink) {
+        return stream_sink(fd, qp, rcq, ring, slots, pitch, fo.frame_bytes) ? 1 : 0;
+    }
 
     /* ---- echo loop ------------------------------------------------------------------- */
     uint64_t served = 0, recvd = 0, errors = 0, rejected = 0;

@@ -15,6 +15,8 @@
  *   hsbctl run -L [...]                HSB sends SENDs to itself (a loopback module on the QSFP)
  *   hsbctl run -f cuqr -E '<endpoint>' -A <rth ip> -M <rth mac> [...]
  *                                      the same against a cudaq-realtime host (no handshake)
+ *   hsbctl stream -H <coprocessor ip> [-p port] [-F fpga_ip] [-k pages] [-r gbps] [-s seconds]
+ *                                      data_gen into hsb-echo's ring, a frame per slot
  *   hsbctl trace <file> [count]        dump the RTT trace (hif cycles) as text
  */
 #define _GNU_SOURCE
@@ -190,6 +192,65 @@ static int tcp_connect(const char *ip, int port)
         close(fd);
         return -1;
     }
+    return fd;
+}
+
+/*
+ * Steps 1-3 of hsb_handshake.h with the coprocessor at `host`: its ring goes into `dp`, and it
+ * learns this board's frame and reply sizes. `frame_bytes` 0 means one frame per ring slot.
+ * Returns the socket, which stays open for the session, or -1.
+ */
+static int handshake(struct hwhs *h, const char *host, int port, uint32_t fpga_ip, uint32_t frame,
+                     uint32_t frame_bytes, uint32_t reply_bytes, struct hwhs_dp *dp)
+{
+    static const uint8_t fpga_mac[6] = HWHS_HSB_MAC0;
+    int fd = tcp_connect(host, port);
+    if (fd < 0) {
+        return -1;
+    }
+    struct hsb_hs_host hi;
+    if (read_full(fd, &hi, sizeof(hi)) || hi.magic != HSB_HS_MAGIC ||
+        hi.version != HSB_HS_VERSION) {
+        fprintf(stderr, "hsbctl: bad handshake from %s\n", host);
+        close(fd);
+        return -1;
+    }
+    if (hi.frame != frame) {
+        fprintf(stderr, "hsbctl: the coprocessor's frame is %u and this run's %u "
+                        "(0 BL16, 2 CUQR); give hsb-echo the same -f\n",
+                hi.frame, frame);
+        close(fd);
+        return -1;
+    }
+    struct hsb_hs_fpga fo = {
+        .magic = HSB_HS_MAGIC,
+        .version = HSB_HS_VERSION,
+        .ip = fpga_ip,
+        .qpn = HSB_STX_QPN(0),
+        .frame_bytes = frame_bytes ? frame_bytes : hi.ring_pitch,
+        .reply_bytes = reply_bytes,
+        .seq_off = hwhs_rd(h, HWHS_SEQ_OFF),
+    };
+    memcpy(fo.mac, fpga_mac, 6);
+    struct hsb_hs_ready rd;
+    if (write_full(fd, &fo, sizeof(fo)) || read_full(fd, &rd, sizeof(rd)) ||
+        rd.magic != HSB_HS_MAGIC) {
+        fprintf(stderr, "hsbctl: coprocessor did not get ready\n");
+        close(fd);
+        return -1;
+    }
+    printf("coprocessor: qpn 0x%06x rkey 0x%08x ring %u x %u B @ 0x%" PRIx64 ", %u.%u.%u.%u %s\n",
+           hi.qpn, hi.rkey, hi.ring_slots, hi.ring_pitch, hi.ring_iova, hi.ip >> 24,
+           (hi.ip >> 16) & 255, (hi.ip >> 8) & 255, hi.ip & 255, op_name(hi.op));
+    dp->qpn = hi.qpn;
+    dp->rkey = hi.rkey;
+    dp->ring_iova = hi.ring_iova;
+    dp->ring_pitch = hi.ring_pitch;
+    dp->ring_slots = hi.ring_slots;
+    dp->host_ip = hi.ip;
+    dp->op = hi.op;
+    dp->frame_bytes = fo.frame_bytes;
+    memcpy(dp->host_mac, hi.mac, 6);
     return fd;
 }
 
@@ -467,7 +528,6 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
     int port = HSB_HS_PORT, loopback = 0, c;
     uint32_t rounds = 10000;
     double period_us = 10.0, timeout_us = 1000.0;
-    static const uint8_t fpga_mac[6] = HWHS_HSB_MAC0;
     struct frame fr = {.function_id = CUQR_RPC_INCREMENT, .arg_len = 8};
 
     optind = 1;
@@ -560,7 +620,7 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
         fprintf(stderr, "run: bad -F %s\n", fpga_ip);
         return 2;
     }
-    struct hwhs_dp dp = {.frame_bytes = FRAME_BYTES};
+    struct hwhs_dp dp = {.frame_bytes = FRAME_BYTES, .packet_pages = 8};
     int fd = -1;
     if (loopback) {
         /* HSB is its own peer: SENDs to its host port 0 and its sensor-TX port 0 */
@@ -602,54 +662,12 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
     }
     else {
         /* 1-3: handshake */
-        fd = tcp_connect(host, port);
+        fd = handshake(h, host, port, ntohl(fa.s_addr),
+                       fr.cuqr ? HSB_HS_FRAME_CUQR : HSB_HS_FRAME_BL16, FRAME_BYTES, reply_bytes,
+                       &dp);
         if (fd < 0) {
             return 1;
         }
-        struct hsb_hs_host hi;
-        if (read_full(fd, &hi, sizeof(hi)) || hi.magic != HSB_HS_MAGIC ||
-            hi.version != HSB_HS_VERSION) {
-            fprintf(stderr, "run: bad handshake from %s\n", host);
-            close(fd);
-            return 1;
-        }
-        const uint32_t frame = fr.cuqr ? HSB_HS_FRAME_CUQR : HSB_HS_FRAME_BL16;
-        if (hi.frame != frame) {
-            fprintf(stderr, "run: the coprocessor's frame is %u and this run's %u "
-                            "(0 BL16, 2 CUQR); give hsb-echo the same -f\n",
-                    hi.frame, frame);
-            close(fd);
-            return 1;
-        }
-        struct hsb_hs_fpga fo = {
-            .magic = HSB_HS_MAGIC,
-            .version = HSB_HS_VERSION,
-            .ip = ntohl(fa.s_addr),
-            .qpn = HSB_STX_QPN(0),
-            .frame_bytes = FRAME_BYTES,
-            .reply_bytes = reply_bytes,
-            .seq_off = hwhs_rd(h, HWHS_SEQ_OFF),
-        };
-        memcpy(fo.mac, fpga_mac, 6);
-        struct hsb_hs_ready rd;
-        if (write_full(fd, &fo, sizeof(fo)) || read_full(fd, &rd, sizeof(rd)) ||
-            rd.magic != HSB_HS_MAGIC) {
-            fprintf(stderr, "run: coprocessor did not get ready\n");
-            close(fd);
-            return 1;
-        }
-        printf("coprocessor: qpn 0x%06x rkey 0x%08x ring %u x %u B @ 0x%" PRIx64
-               ", %u.%u.%u.%u %s\n",
-               hi.qpn, hi.rkey, hi.ring_slots, hi.ring_pitch, hi.ring_iova, hi.ip >> 24,
-               (hi.ip >> 16) & 255, (hi.ip >> 8) & 255, hi.ip & 255, op_name(hi.op));
-        dp.qpn = hi.qpn;
-        dp.rkey = hi.rkey;
-        dp.ring_iova = hi.ring_iova;
-        dp.ring_pitch = hi.ring_pitch;
-        dp.ring_slots = hi.ring_slots;
-        dp.host_ip = hi.ip;
-        dp.op = hi.op;
-        memcpy(dp.host_mac, hi.mac, 6);
     }
     if (fr.cuqr) {
         printf("CUQR: function_id 0x%08x, %u argument bytes, %u-byte replies\n", fr.function_id,
@@ -679,6 +697,91 @@ static int cmd_run(struct hwhs *h, int argc, char **argv)
         close(fd);
     }
     return rc < 0 ? 1 : rc;
+}
+
+/*
+ * HSB's data_gen takes sensor-RX 0 from the hwhs engine and streams a counter into the
+ * coprocessor's ring for `-s` seconds. Each ring slot is one frame of WRITEs, the last one a
+ * WRITE_WITH_IMM.
+ */
+static int cmd_stream(struct hwhs *h, int argc, char **argv)
+{
+    const char *host = NULL, *fpga_ip = "192.168.0.2";
+    int port = HSB_HS_PORT, c;
+    uint32_t pages = 8;
+    double seconds = 1.0, gbps = 0.0; /* 0: as fast as HSB and the link go */
+
+    optind = 1;
+    while ((c = getopt(argc, argv, "H:p:F:k:r:s:")) != -1) {
+        switch (c) {
+        case 'H':
+            host = optarg;
+            break;
+        case 'p':
+            port = atoi(optarg);
+            break;
+        case 'F':
+            fpga_ip = optarg;
+            break;
+        case 'k':
+            pages = parse_u32(optarg);
+            break;
+        case 'r':
+            gbps = atof(optarg);
+            break;
+        case 's':
+            seconds = atof(optarg);
+            break;
+        default:
+            return 2;
+        }
+    }
+    if (!host || seconds <= 0.0) {
+        fprintf(stderr, "stream: -H <coprocessor management ip> is required, and -s must be > 0\n");
+        return 2;
+    }
+    if (pages == 0 || pages > HWHS_MAX_PACKET_PAGES) {
+        fprintf(stderr, "stream: -k %u: packets are 1 to %u pages\n", pages, HWHS_MAX_PACKET_PAGES);
+        return 2;
+    }
+    struct in_addr fa;
+    if (inet_pton(AF_INET, fpga_ip, &fa) != 1) {
+        fprintf(stderr, "stream: bad -F %s\n", fpga_ip);
+        return 2;
+    }
+    /* data_gen sends rate / 65536 beats of 64 B per hif cycle */
+    const double beat_gbps = 512.0 * h->clk_hz / 1e9;
+    double r = gbps > 0.0 ? gbps / beat_gbps * 65536.0 : 65535.0;
+    const uint32_t rate = r < 1.0 ? 1u : r > 65535.0 ? 65535u : (uint32_t)r;
+
+    struct hwhs_dp dp = {.packet_pages = pages};
+    int fd = handshake(h, host, port, ntohl(fa.s_addr), HSB_HS_FRAME_BL16, 0, 0, &dp);
+    if (fd < 0) {
+        return 1;
+    }
+    if (dp.op != HSB_HS_OP_WRITE_IMM) {
+        fprintf(stderr,
+                "stream: the coprocessor asks for %s; a stream needs WRITE_WITH_IMM (-I)\n",
+                op_name(dp.op));
+        close(fd);
+        return 1;
+    }
+    if (hwhs_hsb_reset(h, 1000) || hwhs_hsb_configure(h, &dp) ||
+        hwhs_hsb_data_gen_start(h, rate)) {
+        close(fd);
+        return 1;
+    }
+    printf("stream: %u-byte frames, %u-byte packets, data_gen at %.1f Gb/s for %.1f s\n",
+           dp.frame_bytes, pages * HSB_PAGE_SIZE, rate * beat_gbps / 65536.0, seconds);
+    fflush(stdout);
+
+    struct timespec ts = {.tv_sec = (time_t)seconds,
+                          .tv_nsec = (long)((seconds - (double)(time_t)seconds) * 1e9)};
+    nanosleep(&ts, NULL);
+
+    int rc = hwhs_hsb_data_gen_stop(h) || hwhs_hsb_stop(h) ? 1 : 0;
+    close(fd);
+    return rc;
 }
 
 static int cmd_trace(struct hwhs *h, const char *file, uint32_t n)
@@ -717,6 +820,8 @@ static void usage(void)
         "                  [-i function] [-v]\n"
         "       hsbctl run -f cuqr -E '<endpoint>' -A <host ip> -M <host mac> [...]\n"
         "       hsbctl run -L [-n rounds] [-m sw|hw] [-P period_us] [...]\n"
+        "       hsbctl stream -H <coprocessor ip> [-p port] [-F fpga_ip] [-k pages] [-r gbps]\n"
+        "                     [-s seconds]\n"
         "       hsbctl trace <file> [count]\n");
 }
 
@@ -761,6 +866,9 @@ int main(int argc, char **argv)
     }
     else if (!strcmp(cmd, "run")) {
         rc = cmd_run(&h, argc - 1, argv + 1);
+    }
+    else if (!strcmp(cmd, "stream")) {
+        rc = cmd_stream(&h, argc - 1, argv + 1);
     }
     else if (!strcmp(cmd, "trace") && argc >= 3) {
         rc = cmd_trace(&h, argv[2], argc >= 4 ? parse_u32(argv[3]) : 0);

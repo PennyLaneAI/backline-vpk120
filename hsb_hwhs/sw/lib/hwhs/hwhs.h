@@ -67,14 +67,24 @@ struct hwhs_dp {
     uint32_t ring_slots;
     uint32_t host_ip;
     uint8_t host_mac[6];
-    uint32_t frame_bytes; /* bytes per request message (64) */
-    uint16_t op;          /* HSB_HS_OP_WRITE, _WRITE_IMM or _SEND (hsb_handshake.h) */
+    uint32_t frame_bytes;  /* bytes per frame: a request (64) or a streamed frame */
+    uint32_t packet_pages; /* 128 B pages per packet, up to HWHS_MAX_PACKET_PAGES */
+    uint16_t op;           /* HSB_HS_OP_WRITE, _WRITE_IMM or _SEND (hsb_handshake.h) */
 };
+
+#define HWHS_MAX_PACKET_PAGES 11u /* the largest packet at HOST_MTU 1500 */
 
 /* Program HSB data plane 0, sensor 0 and sensor-TX 0. */
 int hwhs_hsb_configure(struct hwhs *h, const struct hwhs_dp *dp);
 /* Stop HSB sending (VP mask off). */
 int hwhs_hsb_stop(struct hwhs *h);
+
+/*
+ * Feed sensor-RX 0 from HSB's data_gen instead of the hwhs engine: a continuous 16-bit counter at
+ * `rate` / 65536 beats per hif cycle (1..65535). hwhs requests wait until the generator stops.
+ */
+int hwhs_hsb_data_gen_start(struct hwhs *h, uint32_t rate);
+int hwhs_hsb_data_gen_stop(struct hwhs *h);
 
 /*
  * One sw-loop round: `req` (<= 64 B) goes into slot RAM[RING_IDX], CTRL.start, wait.
