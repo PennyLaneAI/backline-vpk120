@@ -27,7 +27,8 @@ proc path_of {name} {
 foreach c {create_project set_property update_ip_catalog update_compile_order add_files \
            import_files reset_target generate_target launch_runs wait_on_run open_run \
            report_timing_summary report_utilization write_hw_platform save_bd_design \
-           open_bd_design close_bd_design validate_bd_design open_project report_clock_interaction} {
+           close_bd_design validate_bd_design open_project report_clock_interaction \
+           create_ip open_example_project close_project} {
     proc $c {args} { return "" }
 }
 proc current_project {args} { return proj }
@@ -51,11 +52,14 @@ proc get_files {args} { one_pattern get_files $args }
 proc get_runs {args} { one_pattern get_runs $args }
 proc get_property {args} { if {[lindex $args 0] eq "TYPE"} { return hier }; return "" }
 proc get_ipdefs {args} { return "ipdef" }
+proc get_ips {name} { return $name }
+proc list_property {args} { return {} }
 proc make_wrapper {args} { return "/tmp/wrapper.v" }
 namespace eval common { proc send_gid_msg {args} { puts "  msg: [lindex $args end]" } }
 
 # --- block design ---------------------------------------------------------------------
 proc create_bd_design {name} { set ::cells {}; set ::ports {}; set ::hpins {}; set ::cur ""; puts "  BD $name" }
+proc open_bd_design {file} { create_bd_design [file rootname [file tail $file]]; set ::ports {s_axi} }
 proc current_bd_instance {args} {
     if {[llength $args] == 0 || [lindex $args 0] eq "."} { return "/$::cur" }
     set p [lindex $args 0]

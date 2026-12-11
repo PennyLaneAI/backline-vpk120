@@ -11,9 +11,6 @@ set_property IOSTANDARD LVCMOS15 [get_ports qsfpdd2_lpmodes_ls]
 
 create_clock -period 6.400 -name gt_ref_clk_p [get_ports gt_ref_clk_p]
 
-set mrmac    u_mrmac/u_mrmac/mrmac_0_core_support_i
-set quad     $mrmac/gt_quad_base/inst/quad_inst
-
 # mrmac_tx_cdc's RAM, written on hif_clk: a word is used two transmit clocks or more after the
 # frame count that covers it reaches the transmit clock.
 set_max_delay -datapath_only 3.100 -from [get_cells -hier -filter {NAME =~ *u_mrmac_tx_cdc/*mem_reg* && REF_NAME =~ RAM*}] \
@@ -27,9 +24,10 @@ set_max_delay -datapath_only 3.100 -from [get_cells -hier -filter {NAME =~ *u_mr
 # Our logic on lane 0's transmit clock has almost nothing between registers, so its timing is
 # mostly wire length. mrmac_tx_cdc and the other transmit loads go in MRMAC's clock region, as a
 # hard pblock (Vivado makes clock-region pblocks soft).
-set tx_buf [get_cells -of [get_pins -leaf -of [get_nets -of [get_pins $quad/CH0_TXOUTCLK]] -filter {DIRECTION == IN}]]
-set tx0    [get_nets -of [get_pins -of $tx_buf -filter {REF_PIN_NAME == O}]]
-set fabric {REF_NAME !~ MRMAC* && REF_NAME !~ GTM* && REF_NAME !~ BUFG*}
+set quad   [get_cells -hier -filter {REF_NAME == GTME5_QUAD}]
+set tx_buf [get_cells -of [get_pins -leaf -of [get_nets -of [get_pins -of $quad -filter {REF_PIN_NAME == CH0_TXOUTCLK}]] -filter {DIRECTION == IN}] -filter {REF_NAME == MBUFG_GT}]
+set tx0    [get_nets -of [get_pins -of $tx_buf -filter {REF_PIN_NAME == O1}]]
+set fabric {REF_NAME !~ MRMAC* && REF_NAME !~ GTM* && REF_NAME !~ *BUFG*}
 create_pblock pb_mrmac_tx
 add_cells_to_pblock pb_mrmac_tx [get_cells u_mrmac_tx_cdc]
 add_cells_to_pblock pb_mrmac_tx [get_cells -of [get_pins -leaf -of $tx0 -filter {DIRECTION == IN}] -filter $fabric]
@@ -38,7 +36,8 @@ set_property IS_SOFT FALSE [get_pblocks pb_mrmac_tx]
 
 # MRMAC allows at most 1 ns of skew between its receive lane clocks. Lane 0's clock also drives
 # our receive logic; keep those loads in the two clock regions the other lane clocks reach.
-set rx0    [get_nets -of [get_pins -of [get_cells -hier -filter "NAME =~ $mrmac/bufg_gt_1/* && REF_NAME == BUFG_GT"] -filter {REF_PIN_NAME == O}]]
+set rx_buf [get_cells -of [get_pins -leaf -of [get_nets -of [get_pins -of $quad -filter {REF_PIN_NAME == CH0_RXOUTCLK}]] -filter {DIRECTION == IN}] -filter {REF_NAME == MBUFG_GT}]
+set rx0    [get_nets -of [get_pins -of $rx_buf -filter {REF_PIN_NAME == O1}]]
 create_pblock pb_mrmac_rx
 add_cells_to_pblock pb_mrmac_rx [get_cells -of [get_pins -leaf -of $rx0 -filter {DIRECTION == IN}] -filter $fabric]
 resize_pblock pb_mrmac_rx -add {CLOCKREGION_X9Y1:CLOCKREGION_X9Y2}

@@ -2,7 +2,7 @@
 // Copyright 2026 Xanadu Quantum Technologies Inc.
 //
 // mrmac_100g.sv - MRMAC port 0 as one 100G Ethernet MAC in Low Latency mode, around the MRMAC
-// block design (mrmac_0_core_support: MRMAC, the GTM quad and its clock buffers).
+// block design (mrmac_0_exdes_support: MRMAC, the GTM quad and its clock buffers).
 //
 // Frames go in and out 256 bits (32 bytes) per clock on the transceiver clocks, 644.53 MHz:
 // transmit on tx_axis_clk, receive on rx_axis_clk. mrmac-up programs MRMAC over s_axi and drives
@@ -150,7 +150,7 @@ module mrmac_100g (
     assign rx_axis_tkeep = {rx_ku[3][7:0], rx_ku[2][7:0], rx_ku[1][7:0], rx_ku[0][7:0]};
     assign rx_axis_tuser = rx_ku[0][8] || rx_ku[1][8] || rx_ku[2][8] || rx_ku[3][8];
 
-    mrmac_0_core_support_wrapper u_mrmac (
+    mrmac_0_exdes_support_wrapper u_mrmac (
         // MRMAC registers
         .s_axi_aclk          ( s_axi_aclk     ),
         .s_axi_aresetn       ( s_axi_aresetn  ),
@@ -173,8 +173,8 @@ module mrmac_100g (
 
         // Transceivers: settings, resets, lanes, reference clock. The quad's own register
         // port (APB) is not used.
-        .CLK_IN_D_clk_p      ( gt_ref_clk_p   ),
-        .CLK_IN_D_clk_n      ( gt_ref_clk_n   ),
+        .ref_clk_p_0         ( gt_ref_clk_p   ),
+        .ref_clk_n_0         ( gt_ref_clk_n   ),
         .gt_rxp_in_0         ( gt_rxp_in      ),
         .gt_rxn_in_0         ( gt_rxn_in      ),
         .gt_txp_out_0        ( gt_txp_out     ),
@@ -260,15 +260,6 @@ module mrmac_100g (
         .tx_axis_tvalid_0    ( tx_axis_tvalid ),
         .tx_axis_tlast_0     ( tx_axis_tlast  ),
         .tx_axis_tready_0    ( tx_axis_tready ),
-        .tx_axis_tvalid_1    ( 1'b0 ),
-        .tx_axis_tvalid_2    ( 1'b0 ),
-        .tx_axis_tvalid_3    ( 1'b0 ),
-        .tx_axis_tlast_1     ( 1'b0 ),
-        .tx_axis_tlast_2     ( 1'b0 ),
-        .tx_axis_tlast_3     ( 1'b0 ),
-        .tx_axis_tready_1    (      ),
-        .tx_axis_tready_2    (      ),
-        .tx_axis_tready_3    (      ),
         .rx_axis_tdata0      ( rx_d[0]  ),
         .rx_axis_tdata1      ( rx_d[1]  ),
         .rx_axis_tdata2      ( rx_d[2]  ),
@@ -279,12 +270,6 @@ module mrmac_100g (
         .rx_axis_tkeep_user3 ( rx_ku[3] ),
         .rx_axis_tvalid_0    ( rx_axis_tvalid ),
         .rx_axis_tlast_0     ( rx_axis_tlast  ),
-        .rx_axis_tvalid_1    (      ),
-        .rx_axis_tvalid_2    (      ),
-        .rx_axis_tvalid_3    (      ),
-        .rx_axis_tlast_1     (      ),
-        .rx_axis_tlast_2     (      ),
-        .rx_axis_tlast_3     (      ),
 
         // Standard Ethernet preamble and start-of-frame byte, used if mrmac-up enables MRMAC's
         // custom-preamble option

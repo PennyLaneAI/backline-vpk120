@@ -35,7 +35,7 @@ open_project $xpr
 set proj_dir [file dirname $xpr]
 
 if {$clean} {
-    foreach bd {mrmac_0_core_support.bd platform.bd} {
+    foreach bd {mrmac_0_exdes_support.bd platform.bd} {
         reset_target all [get_files $bd]
         generate_target all [get_files $bd]
     }
